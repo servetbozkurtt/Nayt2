@@ -1,0 +1,41 @@
+## Visual Studio / .NET Framework
+.vs/
+bin/
+obj/
+*.user
+*.suo
+*.cache
+*.dotsettings.user
+_ReSharper.*
+*.nupkg
+*.nuspec
+*.Publish.xml
+*.csproj.user
+
+## Build outputs
+[Bb]in/
+[Oo]bj/
+out/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+
+## NuGet
+*.nupkg
+.nuget/
+
+## OS / Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+## Local application files (do not commit)
+profile.json
+nayt1.log
+*.tmp
+
+## Temporary / test artifacts
+tests/fixtures/*.mp4
+tests/fixtures/*.jpeg
