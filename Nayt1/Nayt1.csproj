@@ -62,11 +62,11 @@
     <Compile Include="ResolutionContext.cs" />
     <Compile Include="StoreTask.cs" />
     <Compile Include="Vision.cs" />
-    <Compile Include("Finder.cs" />/
-    <Compile Include("Hud.cs" />/
-    <Compile Include("DeathTask.cs" />/
-    <Compile Include("TaskBase.cs" />/
-    <Compile Include("ProfileService.cs" />/
+    <Compile Include="Finder.cs" />
+    <Compile Include="Hud.cs" />
+    <Compile Include="DeathTask.cs" />
+    <Compile Include="TaskBase.cs" />
+    <Compile Include="ProfileService.cs" />
     <!-- Yeni modüler görevler -->
     <Compile Include="Tasks\IAutomationTask.cs" />
     <Compile Include="Tasks\TaskScheduler.cs" />
