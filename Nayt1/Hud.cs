@@ -255,8 +255,17 @@ namespace Nayt1
         }
 
         /// <param name="digits">0-9 sırasıyla, her biri 6x9; ikinci satır en/boy oranı (x100 gri ton).</param>
-        static int Recognize(Bitmap frame, Rectangle glyph, Bitmap digits)
+        static int Recognize(Bitmap frame, Rectangle glyph, Bitmap digits, IGlyphRecognizer recognizer = null)
         {
+            // Hybrid: recognizer provided and capable → try ML first
+            if (recognizer != null)
+            {
+                int? mlResult = recognizer.Recognize(glyph);
+                if (mlResult >= 0) return mlResult;
+                // ML uncertain or failed → fall through to traditional
+            }
+
+            // Traditional fallback
             double[] shape = Shape(frame, glyph);
             int best = -1;
             double bestScore = 0.22;
@@ -272,5 +281,77 @@ namespace Nayt1
             }
             return best;
         }
+
+        // Static hybrid recognizer - ML öncelikli, başarısızsa geleneksel
+        private static IGlyphRecognizer _recognizer = CreateRecognizer();
+
+        private static IGlyphRecognizer CreateRecognizer()
+        {
+            // Try loading ML model first
+            try
+            {
+                string modelPath = System.IO.Path.Combine(
+                    System.IO.Path.GetDirectoryName(
+                        System.Reflection.Assembly.GetExecutingAssembly().Location),
+                    "digit_recognizer.onnx");
+                if (System.IO.File.Exists(modelPath))
+                {
+                    return new MlGlyphRecognizer(modelPath);
+                }
+            }
+            catch { /* Model not found, use traditional */ }
+
+            // Fallback to traditional recognizer using embedded digits bitmap
+            return new TraditionalGlyphRecognizer();
+        }
+
+        // Geleneksel tanıyıcı - digits bitmap'i ile Shape karşılaştırması
+        private class TraditionalGlyphRecognizer : IGlyphRecognizer
+        {
+            private readonly Bitmap _digits;
+
+            public TraditionalGlyphRecognizer()
+            {
+                // Embedded digits.png resource'undan bitmap oluştur
+                using (var stream = System.Reflection.Assembly.GetExecutingAssembly().
+                    GetManifestResourceStream("Nayt1.Templates.digits.png"))
+                using (var bmp = new Bitmap(stream))
+                {
+                    _digits = new Bitmap(bmp);
+                }
+            }
+
+            public int? Recognize(Bitmap glyphBitmap)
+            {
+                // Existing logic: Shape() + digit comparison
+                double[] shape = Shape(glyphBitmap, new Rectangle(0, 0, GlyphWidth, GlyphHeight));
+                int best = -1;
+                double bestScore = 0.22;
+                for (int d = 0; d < 10; d++)
+                {
+                    double sum = 0;
+                    for (int y = 0; y < GlyphHeight; y++)
+                        for (int x = 0; x < GlyphWidth; x++)
+                            sum += Math.Abs(shape[y * GlyphWidth + x] - _digits.GetPixel(d * GlyphWidth + x, y).R / 255.0);
+                    double aspect = _digits.GetPixel(d * GlyphWidth, GlyphHeight).R / 100.0;
+                    double score = sum / (GlyphWidth * GlyphHeight) + Math.Abs(shape[GlyphWidth * GlyphHeight] - aspect) * 0.3;
+                    if (score < bestScore) { bestScore = score; best = d; }
+                }
+                return best;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Glyph tanıyıcı arayüzü - geleneksel ve ML implementasyonları arasında paylaşım.
+    /// </summary>
+    public interface IGlyphRecognizer
+    {
+        /// <summary>
+        /// Glyph bitmap'inden rakamı tanır. Güvandsızsa null döndürür.
+        /// </summary>
+        /// <param name="glyphBitmap">Tanınacak glyph bitmap'i</param>
+        /// <returns>Tahmin edilen rakam (0-9) veya null (güven yetersiz)</returns>
+        int? Recognize(Bitmap glyphBitmap);
     }
 }

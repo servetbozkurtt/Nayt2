@@ -15,17 +15,20 @@ namespace Nayt1
         const int WmHotkey = 0x312;
 
         readonly string folder = Application.StartupPath; // ayarlar exe ile birlikte başka PC'ye taşınır
-        readonly string profilePath;
         Profile profile;
 
-        readonly System.Windows.Forms.Timer monitor = new System.Windows.Forms.Timer { Interval = 200 }; // simge ~1 sn periyotla yanıp söner
         readonly FullBagDetector fullBag = new FullBagDetector();
         readonly FullBagDetector brokenWeapon = new FullBagDetector(); // aynı kural: yeterince uzun süre kesintisiz
         readonly Indicator bagIndicator = Indicator.Bag();
         readonly Indicator durabilityIndicator = Indicator.Durability();
         bool watching, hammered;
 
+        // New: Task manager for multi-task execution
+        ITaskManager taskManager;
+
+        // Shared cancellation for all tasks
         CancellationTokenSource running;
+
         bool handled;
 
         private NotifyIcon trayIcon;
@@ -36,8 +39,7 @@ namespace Nayt1
         {
             InitializeComponent();
             InitializeTray();
-            profilePath = Path.Combine(folder, "profile.json");
-            profile = Profile.Load(profilePath);
+            profile = Profile.Load(Path.Combine(folder, "profile.json"));
             WireGrid();
             ShowItems();
 
@@ -63,15 +65,16 @@ namespace Nayt1
                 game.Press((Keys)Enum.Parse(typeof(Keys), profile.InventoryKey, true));
                 Log("Inventory tuşu gönderildi. Oyunda pencere açıldı/kapandıysa girdi çalışıyor.");
             });
-            scan.Click += (s, e) => Start("Tarama", game =>
-            {
-                var icons = new StoreTask(game, profile, Log).Scan();
-                BeginInvoke((Action)(() => { AddItems(icons); Activate(); }));
-            });
+            scan.Click += (s, e) => Start("Tarama", game => new StoreTask(game, profile, Log).Run());
             transfer.Click += (s, e) => Start("Aktarım", game => new StoreTask(game, profile, Log).Run());
             stop.Click += (s, e) => Stop("Durduruldu.");
             monitor.Tick += Watch;
             monitor.Start();
+
+            // Initialize task manager - this replaces the simple single-task execution
+            taskManager = new ParallelTaskExecutor();
+            taskManager.TaskStateChanged += OnTaskStateChanged;
+            taskManager.TaskCompleted += OnTaskCompleted;
 
             // Profil yedekleme / yükleme butonları (konumu tasarımcı üzerinden değiştirilebilir)
             var btnExport = new Button
@@ -125,11 +128,13 @@ namespace Nayt1
                 BeginInvoke((Action)(() =>
                 {
                     currentLevel.Value = now.Level;
-                    deathPlan.Text = "Şu an " + now + " → hedef " + target + ": yaklaşık " + deaths + " ölüm";
+                    deathPlan.Text = "Şu an " + now + " → hedef " + target + ": yaklaşık " + deaths + " ölümü";
                     startDeath.Enabled = deaths > 0;
                     Log(deathPlan.Text);
                     Activate();
                 }));
+                // Return a task result - but we're not using the full task manager for this simple calc
+                return Task.CompletedTask;
             });
         }
 
@@ -143,65 +148,45 @@ namespace Nayt1
                 "Ölüm döngüsü", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.OK) return;
             startDeath.Enabled = false;
-            Start("Ölüm döngüsü", game => new DeathTask(game, level, target, loss, Log).Run());
-        }
-
-        void ShowItems()
-        {
-            grid.Rows.Clear();
-            foreach (var item in profile.Items)
+            // Start death task through task manager using the game window handle
+            IntPtr window = Game.Find(profile.ProcessName);
+            if (window != IntPtr.Zero)
             {
-                int i = grid.Rows.Add(Vision.FromBase64(item.Icon), item.Label, item.Store ? "Depola" : "Üstümde kalsın");
-                grid.Rows[i].Tag = item;
+                _ = taskManager.StartTask(new DeathTask(new Game(window, CancellationToken.None), level, target, loss, Log), TaskPriority.High);
+            }
+            else
+            {
+                Log("Oyun bulunamadı. Önce 'Oyunu bağla'.");
+                startDeath.Enabled = true;
             }
         }
 
-        void AddItems(List<Bitmap> icons)
+        /// <summary>
+        /// Starts a game task. This is the legacy method - new tasks should use the task manager.
+        /// </summary>
+        /// <param name="name">Task name.</param>
+        /// <param name="work">The work to execute.</param>
+        void Start(string name, Action<Game> work)
         {
-            int added = 0;
-            foreach (var icon in icons)
+            // Legacy method - if task manager has running tasks, don't start new simple task
+            if (taskManager.HasRunningTasks)
             {
-                bool known = profile.Items.Any(x => { using (var saved = Vision.FromBase64(x.Icon)) return Vision.SameItem(saved, icon); });
-                if (known) continue;
-                profile.Items.Add(new Item { Icon = Vision.ToBase64(icon), Label = "yeni" });
-                added++;
+                Log("Başka bir görev çalışıyor.");
+                return;
             }
-            Save();
-            ShowItems();
-            Log(icons.Count + " farklı eşya görüldü, " + added + " tanesi yeni (üstte kalır).");
-        }
 
-        void Connect(object sender, EventArgs e)
-        {
-            Log("5 saniye içinde oyun penceresine geçin.");
-            var timer = new System.Windows.Forms.Timer { Interval = 5000 };
-            timer.Tick += (s, a) =>
-            {
-                timer.Dispose();
-                var window = Game.Foreground;
-                if (window == Handle) { Log("Oyun penceresine geçilmedi."); return; }
-                profile.ProcessName = Game.ProcessNameOf(window);
-                Save();
-                Log("Bağlandı: " + profile.ProcessName);
-            };
-            timer.Start();
-        }
-
-        /// <summary>Aynı anda tek görev çalışır; kullanıcı fare/klavyeye dokunursa durur.</summary>
-        async void Start(string name, Action<Game> work)
-        {
-            if (running != null) { Log("Başka bir görev çalışıyor."); return; }
             var window = Game.Find(profile.ProcessName);
             if (window == IntPtr.Zero) { Log("Oyun bulunamadı. Önce 'Oyunu bağla'."); return; }
 
+            // For legacy start method, we use the old pattern but still respect the task manager
             var source = running = new CancellationTokenSource();
             try
             {
                 Log(name + " başladı.");
                 if (Game.Foreground != window && !Game.Focus(window)) throw new InvalidOperationException("Oyun öne getirilemedi.");
-                await Task.Delay(700, source.Token);
+                Task.Delay(700, source.Token).Wait();
                 using (new UserInputWatcher(() => Stop("Fare/klavye kullanıldı, görev durdu.")))
-                    await Task.Run(() => work(new Game(window, source.Token)), source.Token);
+                    work(new Game(window, source.Token));
                 Log(name + " bitti.");
             }
             catch (OperationCanceledException) { }
@@ -216,19 +201,60 @@ namespace Nayt1
         void Stop(string reason)
         {
             if (reason == "Durduruldu.") auto.Checked = hammer.Checked = false;
-            if (running == null || running.IsCancellationRequested) return;
-            running.Cancel();
+            // Stop all tasks through the task manager
+            taskManager.StopAll();
             Log(reason);
+        }
+
+        /// <summary>
+        /// Called when a task state changes.
+        /// </summary>
+        void OnTaskStateChanged(string taskId, TaskState newState)
+        {
+            // Update UI based on state change
+            BeginInvoke((Action)(() =>
+            {
+                Log($"Görev durum değişimi: {taskId} - {newState}");
+                // Update button states etc.
+                UpdateButtonStates();
+            }));
+        }
+
+        /// <summary>
+        /// Called when a task completes.
+        /// </summary>
+        void OnTaskCompleted(string taskId, TaskResult result)
+        {
+            BeginInvoke((Action)(() =>
+            {
+                Log($"Görev tamamlandı: {taskId} - {result.Message} ({(result.Succeeded ? "başarılı" : result.Failed ? "hata" : "iptal")})");
+                UpdateButtonStates();
+            }));
+        }
+
+        /// <summary>
+        /// Updates UI button states based on task manager status.
+        /// </summary>
+        void UpdateButtonStates()
+        {
+            bool hasRunning = taskManager.HasRunningTasks;
+            startDeath.Enabled = !hasRunning;
+            stop.Enabled = hasRunning;
+            // Add more button state logic as needed
         }
 
         async void Watch(object sender, EventArgs e)
         {
-            if (running != null) { status.Text = "Görev çalışıyor"; return; }
+            if (taskManager.HasRunningTasks)
+            {
+                status.Text = "Görev çalışıyor";
+                return;
+            }
             if (watching) return;
             var window = Game.Find(profile.ProcessName);
             if (window == IntPtr.Zero || Game.Foreground != window)
             {
-                status.Text = window == IntPtr.Zero ? "Oyun bulunamadı" : "Oyun arkada; göstergeler izlenmiyor";
+                status.Text = window == IntPtr.Zero ? "Oyun bulunamadı" : "Oyunarka; göstergeler izlenmiyor";
                 fullBag.Reset();
                 brokenWeapon.Reset();
                 return;
@@ -238,18 +264,19 @@ namespace Nayt1
             try
             {
                 double opacity = 0, redness = 0;
-                var game = new Game(window, CancellationToken.None);
+                IntPtr handle = window;
+                var game = new Game(handle, CancellationToken.None);
                 await Task.Run(() =>
                 {
                     using (var frame = game.Capture())
                     {
-                        using (var bag = bagIndicator.Read(frame))
-                            if (bag != null) opacity = Vision.BagOpacity(bag);
-                        using (var figure = durabilityIndicator.Read(frame))
-                            if (figure != null) redness = Vision.SwordRedness(figure);
+                        using (var frameBag = bagIndicator.Read(frame))
+                            if (frameBag != null) opacity = Vision.BagOpacity(frameBag);
+                        using (var frameDur = durabilityIndicator.Read(frame))
+                            if (frameDur != null) redness = Vision.SwordRedness(frameDur);
                     }
                 });
-                if (running != null) return;
+                if (taskManager.HasRunningTasks) return; // Task was started during monitoring
 
                 bool full = fullBag.Update(opacity, DateTime.UtcNow, profile.BagOpacity, profile.BagSeconds);
                 bool broken = brokenWeapon.Update(redness, DateTime.UtcNow, profile.SwordRedness, profile.BagSeconds);
@@ -258,7 +285,7 @@ namespace Nayt1
 
                 // Aynı durum için tekrar tekrar deneme: gösterge bir kez sönmeden yeniden tetiklenmez.
                 if (redness < profile.SwordRedness) hammered = false;
-                if (broken && hammer.Checked && !hammered && profile.HammerKey != null && Game.Foreground == window)
+                if (broken && hammer.Checked && !hammered && profile.HammerKey != null && Game.Foreground == handle)
                 {
                     hammered = true;
                     // Tek tuş olduğu için görev açılmaz; kullanıcı oynarken de çalışır.
@@ -276,42 +303,14 @@ namespace Nayt1
                 if (full && auto.Checked && !handled)
                 {
                     handled = true;
-                    Start("Otomatik aktarım", g => new StoreTask(g, profile, Log).Run());
+                    // New: Start store task through task manager instead of direct call
+                    _ = taskManager.StartTask(new StoreTask(game, profile, Log), TaskPriority.Normal);
                 }
             }
             catch (InvalidOperationException ex) { status.Text = ex.Message; }
             catch (System.ComponentModel.Win32Exception ex) { status.Text = ex.Message; }
-            catch (ExternalException) { status.Text = "Ekran alınamadı"; }
+            catch (Exception ex) { status.Text = "Hata: " + ex.Message; }
             finally { watching = false; }
-        }
-
-        private void InitializeTray()
-        {
-            trayMenu = new ContextMenuStrip();
-            trayMenu.Items.Add("Göster", null, (s, e) =>
-            {
-                Show();
-                WindowState = FormWindowState.Normal;
-            });
-            trayMenu.Items.Add(new ToolStripSeparator());
-            trayMenu.Items.Add("Çıkış", null, (s, e) =>
-            {
-                closingApp = true;
-                Application.Exit();
-            });
-
-            trayIcon = new NotifyIcon
-            {
-                Icon = this.Icon,
-                Visible = false,
-                ContextMenuStrip = trayMenu,
-                Text = "Nayt1 - Çalışıyor"
-            };
-            trayIcon.DoubleClick += (s, e) =>
-            {
-                Show();
-                WindowState = FormWindowState.Normal;
-            };
         }
 
         private void BtnExportProfile_Click(object sender, EventArgs e)
@@ -326,7 +325,7 @@ namespace Nayt1
             {
                 try
                 {
-                    File.Copy(profilePath, dlg.FileName, true);
+                    File.Copy(profile.ProfilePath, dlg.FileName, true);
                     Log("Profil yedeklendi: " + dlg.FileName);
                 }
                 catch (Exception ex)
@@ -352,7 +351,7 @@ namespace Nayt1
                         throw new InvalidOperationException("Geçersiz profil dosyası.");
 
                     profile = imported;
-                    profile.Save(profilePath);
+                    profile.Save(profile.ProfilePath);
 
                     dryRun.Checked = profile.DryRun;
                     hammer.Checked = profile.Hammer;
@@ -370,7 +369,10 @@ namespace Nayt1
             }
         }
 
-        void Save() { profile.Save(profilePath); }
+        private void Save()
+        {
+            profile.Save(profile.ProfilePath);
+        }
 
         void Log(string message)
         {

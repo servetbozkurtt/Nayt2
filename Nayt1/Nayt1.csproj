@@ -46,6 +46,7 @@
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Web.Extensions" />
+    
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
@@ -61,9 +62,16 @@
     <Compile Include="ResolutionContext.cs" />
     <Compile Include="StoreTask.cs" />
     <Compile Include="Vision.cs" />
-    <Compile Include="Finder.cs" />
-    <Compile Include="Hud.cs" />
-    <Compile Include="DeathTask.cs" />
+    <Compile Include("Finder.cs" />/
+    <Compile Include("Hud.cs" />/
+    <Compile Include("DeathTask.cs" />/
+    <Compile Include("TaskBase.cs" />/
+    <Compile Include("ProfileService.cs" />/
+    <!-- Yeni modüler görevler -->
+    <Compile Include="Tasks\IAutomationTask.cs" />
+    <Compile Include="Tasks\TaskScheduler.cs" />
+    <Compile Include="Tasks\ProfileService.cs" />
+    <Compile Include="Tasks\StoreTaskModüler.cs" />
     <EmbeddedResource Include="Templates\death.png" />
     <EmbeddedResource Include="Templates\exp.png" />
     <EmbeddedResource Include="Templates\digits.png" />

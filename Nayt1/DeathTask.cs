@@ -4,42 +4,11 @@ using System.Windows.Forms;
 
 namespace Nayt1
 {
-    public struct Progress
-    {
-        public int Level;
-        public double Exp;
-
-        /// <summary>Seviye ve yüzdeyi tek eksende toplar: Lv54 %50 = 5450.</summary>
-        public double Total { get { return Level * 100 + Exp; } }
-
-        public override string ToString() { return "Lv" + Level + " %" + Exp.ToString("0.00"); }
-
-        /// <summary>
-        /// Ölümden sonra okunan yüzdeye göre yeni durum. Yüzde büyük ölçüde yükseldiyse seviye düşmüştür;
-        /// az yükseldiyse beklenmedik bir şey vardır.
-        /// </summary>
-        public Progress After(double exp)
-        {
-            if (exp < Exp) return new Progress { Level = Level, Exp = exp };
-            if (exp - Exp < 50) throw new InvalidOperationException("EXP arttı; döngü durdu.");
-            return new Progress { Level = Level - 1, Exp = exp };
-        }
-
-        /// <summary>Hedefe inmek için gereken ölüm sayısı; loss: ölüm başına yüzde.</summary>
-        public static int Deaths(Progress from, Progress to, double loss)
-        {
-            double need = from.Total - to.Total;
-            return need <= 0 ? 0 : (int)Math.Ceiling(need / loss - 1e-9);
-        }
-    }
-
     /// <summary>
-    /// Hedef seviye/yüzdeye inene kadar ölür. EXP kaybı geri alınamadığı için her adımda ekranı
-    /// yeniden okur; okuyamazsa veya beklenmedik bir değişim görürse durur.
+    /// Task that manages the death loop - killing monsters until a target level/exp is reached.
     /// </summary>
-    public class DeathTask
+    public class DeathTask : TaskBase
     {
-        // Ölüm penceresi (tests/fixtures/4.mp4): yazının yeri ve Confirm butonu.
         static readonly Point Message = new Point(812, 476), Confirm = new Point(958, 645);
 
         readonly Game game;
@@ -48,8 +17,21 @@ namespace Nayt1
         readonly double loss;
         readonly Action<string> log;
 
+        /// <summary>
+        /// Creates a new DeathTask.
+        /// </summary>
+        /// <param name="game">The game window.</param>
+        /// <param name="level">Starting level.</param>
+        /// <param name="target">Target progress.</param>
+        /// <param name="loss">EXP loss per death.</param>
+        /// <param name="log">Logging action.</param>
         public DeathTask(Game game, int level, Progress target, double loss, Action<string> log)
         {
+            var id = $"DeathTask_{Guid.NewGuid():N}";
+            Id = id;
+            Name = "Death Task";
+            Priority = TaskPriority.High;
+
             this.game = game;
             this.level = level;
             this.target = target;
@@ -57,13 +39,76 @@ namespace Nayt1
             this.log = log;
         }
 
-        /// <summary>Ekrandan okunan seviye; okunamazsa null.</summary>
+        /// <summary>
+        /// Runs the death task asynchronously.
+        /// </summary>
+        /// <param name="cancellationToken">Token to monitor for cancellation.</param>
+        /// <returns>A task result.</returns>
+        public override async Task<TaskResult> RunAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                log("Death task started.");
+
+                var now = new Progress { Level = ReadLevel() ?? level, Exp = ReadExp() };
+                int expected = Progress.Deaths(now, target, loss);
+                if (expected == 0)
+                {
+                    log("Zaten hedefte: " + now);
+                    return new TaskResult(TaskState.Completed, "Zaten hedef seviyede.");
+                }
+
+                // Tahminin biraz üstünde kesin sınır: seviye geçişlerinde yüzde tam tutmaz.
+                int limit = expected + (now.Level - target.Level) + 2;
+                log($"Şu an {now}, hedef {target}: yaklaşık {expected} ölüm.");
+
+                for (int deaths = 1; deaths <= limit; deaths++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    if (DeathMessage() == null) Die();
+                    Progress after = ReadAfterDeath(now);
+                    double lost = now.Total - after.Total;
+                    log($"{deaths}. ölüm: {after} (kayıp %{lost.ToString("0.00")})");
+
+                    Respawn();
+                    if (after.Total <= target.Total)
+                    {
+                        log($"Hedefe ulaşıldı: {after}");
+                        return new TaskResult(TaskState.Completed, $"Hedefe ulaşıldı: {after}");
+                    }
+
+                    if (after.Level == now.Level && lost > loss * 1.5)
+                        throw new InvalidOperationException("Kayıp beklenenden yüksek (premium seçimini kontrol edin).");
+                    now = after;
+                }
+                throw new InvalidOperationException($"Ölüm sınırına ({limit}) ulaşıldı, hedefe inilemedi.");
+            }
+            catch (OperationCanceledException)
+            {
+                log("Death task cancelled.");
+                return new TaskResult(TaskState.Cancelled, "Death task iptal edildi.");
+            }
+            catch (Exception ex)
+            {
+                log($"Death task error: {ex.Message}");
+                return new TaskResult(TaskState.Failed, $"Death task hatası: {ex.Message}", ex);
+            }
+        }
+
+        /// <summary>
+        /// Reads the current level from the screen.
+        /// </summary>
+        /// <returns>The level, or null if unreadable.</returns>
         public int? ReadLevel()
         {
             using (var frame = game.Capture()) return Hud.Level(frame);
         }
 
-        /// <summary>Ekrandaki EXP yüzdesi.</summary>
+        /// <summary>
+        /// Reads the EXP from the screen.
+        /// </summary>
+        /// <returns>The EXP percentage.</returns>
         public double ReadExp()
         {
             for (int i = 0; i < 10; i++)
@@ -78,39 +123,11 @@ namespace Nayt1
             throw new InvalidOperationException("EXP okunamadı.");
         }
 
-        public void Run()
-        {
-            var now = new Progress { Level = ReadLevel() ?? level, Exp = ReadExp() };
-            int expected = Progress.Deaths(now, target, loss);
-            if (expected == 0) { log("Zaten hedefte: " + now); return; }
-            // Tahminin biraz üstünde kesin sınır: seviye geçişlerinde yüzde tam tutmaz.
-            int limit = expected + (now.Level - target.Level) + 2;
-            log("Şu an " + now + ", hedef " + target + ": yaklaşık " + expected + " ölüm.");
-
-            for (int deaths = 1; deaths <= limit; deaths++)
-            {
-                if (DeathMessage() == null) Die();
-                Progress after = ReadAfterDeath(now);
-                double lost = now.Total - after.Total;
-                log(deaths + ". ölüm: " + after + " (kayıp %" + lost.ToString("0.00") + ")");
-
-                Respawn();
-                if (after.Total <= target.Total) { log("Hedefe ulaşıldı: " + after); return; }
-
-                if (after.Level == now.Level && lost > loss * 1.5)
-                    throw new InvalidOperationException("Kayıp beklenenden yüksek (premium seçimini kontrol edin).");
-                now = after;
-            }
-            throw new InvalidOperationException("Ölüm sınırına (" + limit + ") ulaşıldı, hedefe inilemedi.");
-        }
-
-        // Sırayla: önce yalnızca Burning Skeleton, bulunamazsa Skeleton Champion da kabul.
-        static readonly string[] Preferred = { "Burning Skeleton" };
-        static readonly string[] Fallback = { "Burning Skeleton", "Skeleton Champion" };
-
+        /// <summary>
+        /// Attacks the current target.
+        /// </summary>
         void Die()
         {
-            // R ona koşup saldırır; aç/kapa olduğu için hedef başına bir kez basılır.
             Attack();
             for (int i = 1; i <= 120; i++)
             {
@@ -121,17 +138,24 @@ namespace Nayt1
             throw new InvalidOperationException("60 saniyede ölünmedi.");
         }
 
+        /// <summary>
+        /// Selects and attacks a target monster.
+        /// </summary>
         void Attack()
         {
             string target = SelectTarget(Preferred) ?? SelectTarget(Fallback);
             if (DeathMessage() != null) return;
             if (target == null)
                 throw new InvalidOperationException("Burning Skeleton veya Skeleton Champion hedeflenemedi; saldırılmadı.");
-            log("Hedef: " + target);
+            log($"Hedef: {target}");
             game.Press(Keys.R);
         }
 
-        /// <summary>Z ile en yakını seçer; etiketi görünmüyorsa biraz dönüp yeniden dener.</summary>
+        /// <summary>
+        /// Selects a target by name.
+        /// </summary>
+        /// <param names>Monster names to try.</param>
+        /// <returns>The selected target name, or null.</returns>
         string SelectTarget(string[] names)
         {
             for (int turn = 0; turn < 8; turn++)
@@ -146,6 +170,11 @@ namespace Nayt1
             return null;
         }
 
+        /// <summary>
+        /// Reads progress after a death.
+        /// </summary>
+        /// <param name="before">Progress before death.</param>
+        /// <returns>Progress after death.</returns>
         Progress ReadAfterDeath(Progress before)
         {
             for (int i = 0; i < 10; i++)
@@ -160,6 +189,10 @@ namespace Nayt1
             throw new InvalidOperationException("Ölümden sonra EXP değişmedi.");
         }
 
+        /// <summary>
+        /// Checks if a death message is on screen.
+        /// </summary>
+        /// <returns>The death message match, or null.</returns>
         Match? DeathMessage()
         {
             using (var frame = game.Capture())
@@ -169,6 +202,9 @@ namespace Nayt1
             }
         }
 
+        /// <summary>
+        /// Respawns after death.
+        /// </summary>
         void Respawn()
         {
             var message = DeathMessage();
@@ -186,5 +222,9 @@ namespace Nayt1
             }
             throw new InvalidOperationException("Ölüm penceresi kapanmadı.");
         }
+
+        // Preferred and fallback monster names
+        static readonly string[] Preferred = { "Burning Skeleton" };
+        static readonly string[] Fallback = { "Burning Skeleton", "Skeleton Champion" };
     }
 }
