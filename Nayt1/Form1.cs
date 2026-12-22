@@ -31,7 +31,6 @@ namespace Nayt1
 
         private NotifyIcon trayIcon;
         private ContextMenuStrip trayMenu;
-        private bool closingApp;
 
         public Form1()
         {
@@ -301,11 +300,7 @@ namespace Nayt1
                 WindowState = FormWindowState.Normal;
             });
             trayMenu.Items.Add(new ToolStripSeparator());
-            trayMenu.Items.Add("Çıkış", null, (s, e) =>
-            {
-                closingApp = true;
-                Application.Exit();
-            });
+            trayMenu.Items.Add("Çıkış", null, (s, e) => Application.Exit());
 
             trayIcon = new NotifyIcon
             {
@@ -410,15 +405,11 @@ namespace Nayt1
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (!closingApp)
-            {
-                e.Cancel = true;
-                Hide();
-                trayIcon.Visible = true;
-                return;
-            }
             Stop("Uygulama kapanıyor.");
             UnregisterHotKey(Handle, 1);
+            trayIcon.Visible = false;
+            trayIcon.Dispose();
+            trayMenu.Dispose();
             base.OnFormClosing(e);
         }
 
