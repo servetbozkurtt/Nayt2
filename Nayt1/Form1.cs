@@ -16,7 +16,7 @@ namespace Nayt1
 
         readonly string folder = Application.StartupPath; // ayarlar exe ile birlikte başka PC'ye taşınır
         readonly string profilePath;
-        readonly Profile profile;
+        Profile profile;
 
         readonly System.Windows.Forms.Timer monitor = new System.Windows.Forms.Timer { Interval = 200 }; // simge ~1 sn periyotla yanıp söner
         readonly FullBagDetector fullBag = new FullBagDetector();
