@@ -9,21 +9,49 @@ using System.Windows.Forms;
 
 namespace Nayt1
 {
+    /// <summary>1920x1080 kayıttaki noktalar. Ekranda bulunan pencere başlığına göre taşınır.</summary>
+    public static class Layout
+    {
+        public static readonly Point InventoryTitle = new Point(1665, 94);
+        public static readonly Point WarehouseTitle = new Point(1650, 32);
+        public static readonly Point Chest = new Point(1575, 337);
+        public static readonly Point CloseInventory = new Point(1885, 101);
+        public static readonly Point CloseWarehouse = new Point(1896, 35);
+
+        public static Point[] InventorySlots { get { return Grid(1576, 441, 49.1, 49.2, 7, 4); } }
+        public static Point[] WarehouseInventorySlots { get { return Grid(1560, 380, 50, 50.2, 7, 4); } }
+        public static Point[] MagicBags { get { return new[] { new Point(1373, 328), new Point(1431, 328), new Point(1490, 328) }; } }
+        public static Point[] MagicBagTabs { get { return new[] { new Point(1377, 377), new Point(1430, 379), new Point(1483, 379) }; } }
+        public static Point[] MagicBagSlots { get { return Grid(1380, 421, 48.5, 50.7, 3, 4); } }
+
+        /// <summary>Kayıttaki p noktasının, başlığı match konumunda bulunan penceredeki karşılığı.</summary>
+        public static Point Map(Point p, Point recordedTitle, Match match)
+        {
+            return new Point(
+                match.At.X + (int)Math.Round((p.X - recordedTitle.X) * match.Scale),
+                match.At.Y + (int)Math.Round((p.Y - recordedTitle.Y) * match.Scale));
+        }
+
+        static Point[] Grid(double x, double y, double dx, double dy, int columns, int rows)
+        {
+            return Enumerable.Range(0, columns * rows)
+                .Select(i => new Point((int)Math.Round(x + dx * (i % columns)), (int)Math.Round(y + dy * (i / columns))))
+                .ToArray();
+        }
+    }
+
     /// <summary>
     /// Task that manages storing items from inventory to warehouse and magic bags.
     /// </summary>
     public class StoreTask : TaskBase
     {
-        readonly Game game;
-        readonly Profile profile;
-        readonly Action<string> log;
         readonly Keys inventoryKey;
         readonly bool dryRun;
         readonly List<Bitmap> wanted;
 
         // Cache for window locations
-        Match? inventory;
-        Match? warehouse;
+        Match inventory;
+        Match warehouse;
 
         /// <summary>
         /// Creates a new StoreTask.
@@ -32,15 +60,13 @@ namespace Nayt1
         /// <param name="profile">The user profile.</param>
         /// <param name="log">Logging action.</param>
         public StoreTask(Game game, Profile profile, Action<string> log)
+            : base(game, profile, log)
         {
             var id = $"StoreTask_{Guid.NewGuid():N}";
             Id = id;
             Name = "Store Task";
             Priority = TaskPriority.Normal;
 
-            this.game = game;
-            this.profile = profile;
-            this.log = log;
             dryRun = profile.DryRun;
             inventoryKey = (Keys)Enum.Parse(typeof(Keys), profile.InventoryKey, true);
             wanted = profile.Items.Where(i => i.Store).Select(i => Vision.FromBase64(i.Icon)).ToList();

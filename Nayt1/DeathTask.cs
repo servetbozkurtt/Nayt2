@@ -13,11 +13,9 @@ namespace Nayt1
     {
         static readonly Point Message = new Point(812, 476), Confirm = new Point(958, 645);
 
-        readonly Game game;
         readonly int level; // başlangıç seviyesi (kullanıcı girer)
         readonly Progress target;
         readonly double loss;
-        readonly Action<string> log;
 
         /// <summary>
         /// Creates a new DeathTask.
@@ -28,17 +26,16 @@ namespace Nayt1
         /// <param name="loss">EXP loss per death.</param>
         /// <param name="log">Logging action.</param>
         public DeathTask(Game game, int level, Progress target, double loss, Action<string> log)
+            : base(game, log)
         {
             var id = $"DeathTask_{Guid.NewGuid():N}";
             Id = id;
             Name = "Death Task";
             Priority = TaskPriority.High;
 
-            this.game = game;
             this.level = level;
             this.target = target;
             this.loss = loss;
-            this.log = log;
         }
 
         /// <summary>

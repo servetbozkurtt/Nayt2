@@ -7,30 +7,44 @@ namespace Nayt1
     /// <summary>
     /// Otomation görevlerinin temel soyut sınıfı.
     /// </summary>
-    public abstract class TaskBase
+    public abstract class TaskBase : IDisposable
     {
         protected readonly Game game;
         protected Profile profile;
-        protected Action<string> logger;
+        protected Action<string> log;
         protected CancellationTokenSource cts;
         protected TaskState state;
-        protected TaskResult? result;
+        protected TaskResult result;
         protected string description;
         protected TaskPriority priority;
 
-        protected TaskBase(Game game, Profile profile, Action<string> logger)
+        protected TaskBase(Game game, Profile profile, Action<string> log)
         {
             this.game = game;
             this.profile = profile;
-            this.logger = logger;
+            this.log = log ?? (_ => { });
             this.cts = new CancellationTokenSource();
             this.state = TaskState.Idle;
             this.priority = TaskPriority.Normal;
         }
 
+        protected TaskBase(Game game, Action<string> log) : this(game, null, log)
+        {
+        }
+
+        /// <summary>
+        /// Görev kimliği.
+        /// </summary>
+        public string Id { get; set; }
+
+        /// <summary>
+        /// Görev adı.
+        /// </summary>
+        public string Name { get; set; }
+
         public string Description
         {
-            get => description ?? GetType().Name;
+            get => description ?? Name ?? GetType().Name;
             set => description = value;
         }
 
@@ -50,7 +64,7 @@ namespace Nayt1
             }
         }
 
-        public TaskResult? Result
+        public TaskResult Result
         {
             get => result;
             protected set => result = value;
@@ -59,10 +73,26 @@ namespace Nayt1
         /// <summary>
         /// Durum değiştiğinde tetiklenen olay.
         /// </summary>
-        public event Action<TaskState, TaskResult?>? OnStateChanged;
+        public event Action<TaskState, TaskResult> OnStateChanged;
 
         /// <summary>
-        /// Görevi başlatır. Derlenmiş sınıflar RunAsync() çağrılır.
+        /// Görevi senkron olarak çalıştırır (geriye dönük uyumluluk için).
+        /// Hata veya iptal durumunu çağırana istisna olarak bildirir.
+        /// </summary>
+        public void Run()
+        {
+            Start();
+            if (Result == null) return;
+            if (Result.IsCancelled) throw new OperationCanceledException();
+            if (!Result.Succeeded)
+            {
+                if (Result.Exception != null) throw Result.Exception;
+                throw new InvalidOperationException(Result.Message);
+            }
+        }
+
+        /// <summary>
+        /// Görevi başlatır. Alt sınıflarda RunAsync() çağrılır.
         /// </summary>
         public void Start()
         {
@@ -72,6 +102,7 @@ namespace Nayt1
             try
             {
                 Result = RunAsync(cts.Token).GetAwaiter().GetResult();
+                State = Result?.State ?? TaskState.Completed;
             }
             catch (OperationCanceledException)
             {
@@ -81,13 +112,13 @@ namespace Nayt1
             catch (Exception ex)
             {
                 State = TaskState.Failed;
-                Result = TaskResult.Failed;
-                logger($"Görev hatası: {ex.Message}");
+                Result = new TaskResult(TaskState.Failed, ex.Message, ex);
+                log($"Görev hatası: {ex.Message}");
             }
         }
 
         /// <summary>
-        /// Göreği duraklatır. cts.Token'ı yeniler, RunAsync bu token'ı kontrol eder.
+        /// Görevi duraklatır. cts.Token'ı yeniler, RunAsync bu token'ı kontrol eder.
         /// </summary>
         public void Pause()
         {
@@ -97,19 +128,17 @@ namespace Nayt1
         }
 
         /// <summary>
-        /// Göreği tamamen durdurur. Tüm kaynaklar serbest bırakılır ve durum sıfırlanır.
+        /// Görevi tamamen durdurur. Tüm kaynaklar serbest bırakılır ve durum sıfırlanır.
         /// </summary>
         public void Stop()
         {
             cts.Cancel();
-            cts = new CancellationTokenSource();
-            State = TaskState.Idle;
+            State = TaskState.Cancelled;
             Result = TaskResult.Cancelled;
-            Dispose(true);
         }
 
         /// <summary>
-        /// Görev mantığı. Alt sınıfler override eder.
+        /// Görev mantığı. Alt sınıflar override eder.
         /// </summary>
         protected abstract Task<TaskResult> RunAsync(CancellationToken cancellationToken);
 
@@ -132,5 +161,14 @@ namespace Nayt1
                 // Alt sınıflar Resource.Dispose() gibi ek temizlik yapabilir
             }
         }
+    }
+
+    /// <summary>
+    /// Görev önceliği.
+    /// </summary>
+    public enum TaskPriority
+    {
+        Normal,
+        High
     }
 }

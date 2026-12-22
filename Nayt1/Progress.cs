@@ -1,37 +1,37 @@
-﻿namespace Nayt1
+﻿using System;
+
+namespace Nayt1
 {
     /// <summary>
-    /// Progress tracking for death task.
+    /// Seviye ve EXP yüzdesi.
     /// </summary>
     public class Progress
     {
         public int Level { get; set; }
         public double Exp { get; set; }
-        public double Total => Level * 100 + Exp; // Simplified calculation
+
+        /// <summary>Seviye ve yüzdeyi tek eksende toplar: Lv54 %50 = 5450.</summary>
+        public double Total { get { return Level * 100 + Exp; } }
+
+        public override string ToString() { return "Lv" + Level + " %" + Exp.ToString("0.00"); }
 
         /// <summary>
-        /// Creates an After progress change.
+        /// Ölümden sonra okunan yüzdeye göre yeni durum. Yüzde büyük ölçüde yükseldiyse seviye düşmüştür;
+        /// az yükseldiyse beklenmedik bir şey vardır.
         /// </summary>
-        /// <param name="exp">New EXP value.</param>
-        /// <returns>New Progress instance.</returns>
         public Progress After(double exp)
         {
-            return new Progress { Level = Level, Exp = exp };
+            if (exp < Exp) return new Progress { Level = Level, Exp = exp };
+            if (exp - Exp < 50) throw new InvalidOperationException("EXP arttı; döngü durdu.");
+            return new Progress { Level = Level - 1, Exp = exp };
         }
 
-        /// <summary>
-        /// Calculates number of deaths needed.
-        /// </summary>
-        /// <param name="now">Current progress.</param>
-        /// <param name="target">Target progress.</param>
-        /// <param name="loss">EXP loss per death.</param>
-        /// <returns>Number of deaths.</returns>
-        public static int Deaths(Progress now, Progress target, double loss)
+        /// <summary>Hedefe inmek için gereken ölüm sayısı; loss: ölüm başına yüzde.</summary>
+        public static int Deaths(Progress from, Progress to, double loss)
         {
             if (loss <= 0) return 0;
-            double needed = target.Total - now.Total;
-            if (needed <= 0) return 0;
-            return (int)Math.Ceiling(needed / loss);
+            double need = from.Total - to.Total;
+            return need <= 0 ? 0 : (int)Math.Ceiling(need / loss - 1e-9);
         }
     }
 }

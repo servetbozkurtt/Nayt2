@@ -1,4 +1,6 @@
-﻿namespace Nayt1
+﻿using System;
+
+namespace Nayt1
 {
     /// <summary>
     /// Görev sonucu sınıfı.
@@ -25,13 +27,24 @@
         /// </summary>
         /// <param name="state">Görev durumu.</param>
         /// <param name="message">Açıklama mesajı.</param>
-        public TaskResult(TaskState state, string message)
+        public TaskResult(TaskState state, string message) : this(state, message, null)
+        {
+        }
+
+        /// <summary>
+        /// Creates a new TaskResult.
+        /// </summary>
+        /// <param name="state">Görev durumu.</param>
+        /// <param name="message">Açıklama mesajı.</param>
+        /// <param name="exception">Oluşan hata (varsa).</param>
+        public TaskResult(TaskState state, string message, Exception exception)
         {
             State = state;
             Message = message;
+            Exception = exception;
             Succeeded = state == TaskState.Completed;
-            Failed = state == TaskState.Failed;
-            Cancelled = state == TaskState.Cancelled;
+            IsFailed = state == TaskState.Failed;
+            IsCancelled = state == TaskState.Cancelled;
         }
 
         /// <summary>
@@ -45,6 +58,11 @@
         public string Message { get; }
 
         /// <summary>
+        /// Oluşan hata (varsa).
+        /// </summary>
+        public Exception Exception { get; }
+
+        /// <summary>
         /// Başarılı mı?
         /// </summary>
         public bool Succeeded { get; }
@@ -52,11 +70,11 @@
         /// <summary>
         /// Hata mı?
         /// </summary>
-        public bool Failed { get; }
+        public bool IsFailed { get; }
 
         /// <summary>
         /// İptal mi?
         /// </summary>
-        public bool Cancelled { get; }
+        public bool IsCancelled { get; }
     }
 }
