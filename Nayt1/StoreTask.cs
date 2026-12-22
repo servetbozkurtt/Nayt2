@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using Nayt1.Tasks;
+
 
 namespace Nayt1
 {
@@ -51,7 +51,7 @@ namespace Nayt1
         /// </summary>
         /// <param name="cancellationToken">Token to monitor for cancellation.</param>
         /// <returns>A task result.</returns>
-        public override async Task<TaskResult> RunAsync(CancellationToken cancellationToken)
+        protected override async Task<TaskResult> RunAsync(CancellationToken cancellationToken)
         {
             if (wanted.Count == 0)
             {

@@ -50,6 +50,10 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="TaskBase.cs" />
+    <Compile Include="TaskState.cs" />
+    <Compile Include="TaskResult.cs" />
+    <Compile Include="Progress.cs" />
     <Compile Include="Form1.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -65,13 +69,8 @@
     <Compile Include="Finder.cs" />
     <Compile Include="Hud.cs" />
     <Compile Include="DeathTask.cs" />
-    <Compile Include="TaskBase.cs" />
-    <Compile Include="ProfileService.cs" />
-    <!-- Yeni modüler görevler -->
-    <Compile Include="Tasks\IAutomationTask.cs" />
-    <Compile Include="Tasks\TaskScheduler.cs" />
-    <Compile Include="Tasks\ProfileService.cs" />
-    <Compile Include="Tasks\StoreTaskModüler.cs" />
+    <Compile Include="ITaskManager.cs" />
+    <Compile Include="ParallelTaskExecutor.cs" />
     <EmbeddedResource Include="Templates\death.png" />
     <EmbeddedResource Include="Templates\exp.png" />
     <EmbeddedResource Include="Templates\digits.png" />
@@ -103,6 +102,9 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="App.config" />
+    <None Include="app.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

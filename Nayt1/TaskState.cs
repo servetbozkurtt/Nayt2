@@ -1,19 +1,38 @@
-namespace Nayt1
+﻿namespace Nayt1
 {
     /// <summary>
-    /// Task execution state.
+    /// Görev durumu enum sınıfı.
     /// </summary>
     public enum TaskState
     {
-        /// <summary>Task is waiting to start.</summary>
-        Waiting,
-        /// <summary>Task is currently running.</summary>
+        /// <summary>
+        /// Görev durdurulmadı ve çalışmıyor.
+        /// </summary>
+        Idle,
+
+        /// <summary>
+        /// Görev çalışıyor.
+        /// </summary>
         Running,
-        /// <summary>Task completed successfully.</summary>
+
+        /// <summary>
+        /// Görev duraklatıldı.
+        /// </summary>
+        Paused,
+
+        /// <summary>
+        /// Görev başarılı bir şekilde tamamlandı.
+        /// </summary>
         Completed,
-        /// <summary>Task terminated with an error.</summary>
+
+        /// <summary>
+        /// Görev başarısız oldu.
+        /// </summary>
         Failed,
-        /// <summary>Task was cancelled.</summary>
+
+        /// <summary>
+        /// Görev iptal edildi.
+        /// </summary>
         Cancelled
     }
 }

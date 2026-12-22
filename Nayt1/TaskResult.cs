@@ -1,59 +1,62 @@
-namespace Nayt1
+﻿namespace Nayt1
 {
     /// <summary>
-    /// Result of a task execution.
+    /// Görev sonucu sınıfı.
     /// </summary>
     public class TaskResult
     {
         /// <summary>
-        /// Gets the state of the task.
+        /// Başarılı sonucun temsilcisi.
         /// </summary>
-        public TaskState State { get; }
+        public static readonly TaskResult Success = new TaskResult(TaskState.Completed, "Başarılı");
 
         /// <summary>
-        /// Gets a message describing the result.
+        /// İptal sonucun temsilcisi.
         /// </summary>
-        public string Message { get; }
+        public static readonly TaskResult Cancelled = new TaskResult(TaskState.Cancelled, "İptal edildi");
 
         /// <summary>
-        /// Gets the exception that caused the task to fail, or null if succeeded/cancelled.
+        /// Hata sonucun temsilcisi.
         /// </summary>
-        public Exception Exception { get; }
-
-        /// <summary>
-        /// Gets optional result data from the task.
-        /// </summary>
-        public object? Data { get; }
-
-        /// <summary>
-        /// Gets the duration of the task execution.
-        /// </summary>
-        public TimeSpan Duration { get; }
+        public static readonly TaskResult Failed = new TaskResult(TaskState.Failed, "Hata");
 
         /// <summary>
         /// Creates a new TaskResult.
         /// </summary>
-        /// <param name="state">The task state.</param>
-        /// <param name="message">A descriptive message.</param>
-        /// <param name="exception">The exception, or null if none.</param>
-        /// <param data">Optional result data.</param>
-        public TaskResult(TaskState state, string message, Exception? exception = null, object? data = null)
+        /// <param name="state">Görev durumu.</param>
+        /// <param name="message">Açıklama mesajı.</param>
+        public TaskResult(TaskState state, string message)
         {
             State = state;
             Message = message;
-            Exception = exception;
-            Data = data;
-            Duration = DateTime.Now - ((TaskResult?)null == null ? DateTime.MinValue : DateTime.MinValue);
-            // Note: Duration is set externally when task completes
+            Succeeded = state == TaskState.Completed;
+            Failed = state == TaskState.Failed;
+            Cancelled = state == TaskState.Cancelled;
         }
 
-        /// <summary>Gets a value indicating whether the task succeeded.</summary>
-        public bool Succeeded => State == TaskState.Completed;
+        /// <summary>
+        /// Görev durumu.
+        /// </summary>
+        public TaskState State { get; }
 
-        /// <summary>Gets a value indicating whether the task failed.</summary>
-        public bool Failed => State == TaskState.Failed;
+        /// <summary>
+        /// Açıklama mesajı.
+        /// </summary>
+        public string Message { get; }
 
-        /// <summary>Gets a value indicating whether the task was cancelled.</summary>
-        public bool Cancelled => State == TaskState.Cancelled;
+        /// <summary>
+        /// Başarılı mı?
+        /// </summary>
+        public bool Succeeded { get; }
+
+        /// <summary>
+        /// Hata mı?
+        /// </summary>
+        public bool Failed { get; }
+
+        /// <summary>
+        /// İptal mi?
+        /// </summary>
+        public bool Cancelled { get; }
     }
 }
