@@ -32,12 +32,19 @@ namespace Nayt1
         private NotifyIcon trayIcon;
         private ContextMenuStrip trayMenu;
 
+        /// <summary>Oyunu bağla beklemesi. Tek yer: buton yazısı, log ve zamanlayıcı bundan türer.</summary>
+        const int ConnectDelayMs = 3000;
+        static string ConnectSeconds { get { return (ConnectDelayMs / 1000.0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture); } }
+
         public Form1()
         {
             InitializeComponent();
+            connect.Text = "Oyunu bağla (" + ConnectSeconds + " sn)";
             InitializeTray();
             profilePath = Path.Combine(folder, "profile.json");
             profile = Profile.Load(profilePath);
+            profile.Items = new List<Item>(); // liste her açılışta boş başlar; eşyalar taramayla dolar
+            tabs.TabPages.Add(new CapturePage(() => profile.ProcessName, Log));
             WireGrid();
             ShowItems();
 
@@ -59,50 +66,31 @@ namespace Nayt1
             startDeath.Click += StartDeath;
             connect.Click += Connect;
             test.Click += (s, e) =>
-        {
-            // Eğer görev çalışıyorsa durdur
-            if (running != null)
             {
-                Stop("Durduruldu.");
-                return;
-            }
-            
-            // Test için profilden inventory tuşu, yoksa 'I' varsayılanı
-            Keys key = string.IsNullOrWhiteSpace(profile.InventoryKey) ? Keys.I : (Keys)Enum.Parse(typeof(Keys), profile.InventoryKey, true);
-            
-            // Oyunu bul
-            var window = Game.Find(profile.ProcessName);
-            if (window == IntPtr.Zero)
+                // Çalışan görev varsa düğme durdurur; yoksa envanter tuşunu gönderir (Start: oyun bulma, öne getirme, hata yakalama ortak).
+                if (running != null) { Stop("Durduruldu."); return; }
+                Keys key = profile.InventoryKeyOrDefault();
+                Start("Tuş denemesi", game =>
+                {
+                    game.Press(key);
+                    game.Wait(500); // envanterin açılması için
+                    Log("Test tuşu gönderildi (" + key + "). Oyunda inventory açılması bekleniyor.");
+                });
+            };
+            scan.Click += (s, e) =>
             {
-                Log("Oyun bulunamadı. Önce 'Oyunu bağla'.");
-                return;
-            }
-            
-            // Oyun öne getir
-            if (Game.Foreground != window && !Game.Focus(window))
-            {
-                Log("Oyun öne getirilemedi.");
-                return;
-            }
-            
-            // 700ms bekle (oyun penceresine geçiş için)
-            try { Task.Delay(700).Wait(); } catch { }
-            
-            // USERINPUTWATCHER'I TAMAMEN KALDIRDIK - Direk oyun ile tuş gönderimi
-            // Global hook interferes with game input processing
-            var directGame = new Game(window, CancellationToken.None);
-            directGame.Press(key);
-            
-            // Inventory'ın açılması için bekleme
-            try { Task.Delay(500).Wait(); } catch { }
-            
-            Log($"Test tuşu gönderildi ({key}). Oyunda inventory açılması bekleniyor.");
-        };
-            scan.Click += (s, e) => Start("Tarama", game =>
-            {
-                var icons = new StoreTask(game, profile, Log).Scan();
-                BeginInvoke((Action)(() => { AddItems(icons); Activate(); }));
-            });
+                if (running != null) { Log("Başka bir görev çalışıyor."); return; }
+                // Her tarama sıfırdan: önce liste tamamen boşaltılır (önceki etiket/seçimler taşınmaz).
+                profile.Items = new List<Item>();
+                Save();
+                ShowItems();
+                DevLog.Write("Liste", "Tarama başlıyor: liste boşaltıldı.");
+                Start("Tarama", game =>
+                {
+                    var found = new StoreTask(game, profile, Log).Scan();
+                    BeginInvoke((Action)(() => { ApplyScan(found); Activate(); }));
+                });
+            };
             transfer.Click += (s, e) => Start("Aktarım", game => new StoreTask(game, profile, Log).Run());
             stop.Click += (s, e) => Stop("Durduruldu.");
             monitor.Tick += Watch;
@@ -130,6 +118,27 @@ namespace Nayt1
 
         void WireGrid()
         {
+            // Seçenekler tek yerde (ItemChoice). "Sadece Magic Bag'e al": ipucunda "Cannot be traded, sold or stored"
+            // yazan eşyalar warehouse'a girmez; kullanıcı bunu kendisi seçer. Tarama bilgiyi "Not" sütununa yazar.
+            choiceColumn.Items.Clear();
+            choiceColumn.Items.AddRange(ItemChoice.All);
+            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "noteColumn", HeaderText = "Not", ReadOnly = true, FillWeight = 30F });
+
+            // Açılır liste tek tıkla açılsın: hücreye girince düzenleme başlar ve liste kendiliğinden açılır.
+            // (Varsayılan davranışta hücre seçmek, düzenlemeye girmek ve listeyi açmak 3 ayrı tıktı.)
+            grid.EditMode = DataGridViewEditMode.EditOnEnter;
+            grid.CellEnter += (s, e) =>
+            {
+                if (e.RowIndex < 0 || e.ColumnIndex != choiceColumn.Index) return;
+                BeginInvoke((Action)(() =>
+                {
+                    if (grid.CurrentCell == null || grid.CurrentCell.ColumnIndex != choiceColumn.Index) return;
+                    var combo = grid.EditingControl as ComboBox;
+                    if (combo != null && !combo.DroppedDown) combo.DroppedDown = true;
+                }));
+            };
+            grid.DataError += (s, e) => { DevLog.Error("Liste", e.Exception, "DataGridView hücre hatası satır=" + e.RowIndex + " sütun=" + e.ColumnIndex); e.ThrowException = false; };
+
             grid.CurrentCellDirtyStateChanged += (s, e) => { if (grid.IsCurrentCellDirty) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
             grid.CellValueChanged += (s, e) =>
             {
@@ -138,7 +147,8 @@ namespace Nayt1
                 var item = (Item)row.Tag;
                 if (item == null) return;
                 item.Label = row.Cells[1].Value as string;
-                item.Store = (string)row.Cells[2].Value == "Depola";
+                ItemChoice.Apply(item, row.Cells[2].Value as string);
+                DevLog.Write("Liste", "Eşya güncellendi: etiket='" + item.Label + "' seçim='" + ItemChoice.Of(item) + "' depolanamaz(ipucu)=" + item.CannotStore);
                 Save();
             };
         }
@@ -185,30 +195,45 @@ namespace Nayt1
             grid.Rows.Clear();
             foreach (var item in profile.Items)
             {
-                int i = grid.Rows.Add(Vision.FromBase64(item.Icon), item.Label, item.Store ? "Depola" : "Üstümde kalsın");
+                int i = grid.Rows.Add(Vision.FromBase64(item.Icon), item.Label, ItemChoice.Of(item), item.CannotStore ? "Depolanamaz: yalnızca Magic Bag" : "");
                 grid.Rows[i].Tag = item;
             }
         }
 
-        void AddItems(List<Bitmap> icons)
+        /// <summary>
+        /// Listeyi her taramada baştan kurar: yalnızca çantada şu an görülen eşyalar listelenir (çanta sırasıyla).
+        /// Daha önce listede olan eşyanın etiketi ve seçimi korunur; çantada artık olmayanlar listeden düşer.
+        /// </summary>
+        void ApplyScan(List<ScannedItem> found)
         {
-            int added = 0;
-            foreach (var icon in icons)
+            var previous = profile.Items;
+            var rebuilt = new List<Item>();
+            int fresh = 0, restricted = 0;
+            foreach (var scanned in found)
             {
-                bool known = profile.Items.Any(x => { using (var saved = Vision.FromBase64(x.Icon)) return Vision.SameItem(saved, icon); });
-                if (known) continue;
-                profile.Items.Add(new Item { Icon = Vision.ToBase64(icon), Label = "yeni" });
-                added++;
+                Item item = previous.FirstOrDefault(x => !rebuilt.Contains(x) && Vision.SameItem(Vision.FromBase64(x.Icon), scanned.Icon));
+                if (item == null)
+                {
+                    item = new Item { Icon = Vision.ToBase64(scanned.Icon), Label = "yeni" };
+                    fresh++;
+                }
+                item.CannotStore = scanned.CannotStore; // eskiyse zaten profildeki kural; yeniyse ipucundan okunan
+                if (item.CannotStore) restricted++;
+                rebuilt.Add(item);
             }
+            int dropped = previous.Count(p => !rebuilt.Contains(p));
+            profile.Items = rebuilt;
             Save();
             ShowItems();
-            Log(icons.Count + " farklı eşya görüldü, " + added + " tanesi yeni (üstte kalır).");
+            DevLog.Write("Liste", "Liste baştan kuruldu: " + rebuilt.Count + " eşya (" + fresh + " yeni, " + dropped + " çantadan çıktığı için listeden düştü).");
+            Log(found.Count + " farklı eşya listelendi: " + fresh + " yeni, " + (found.Count - fresh) + " önceden bilinen" + (dropped > 0 ? ", " + dropped + " eşya çantada olmadığı için listeden çıktı" : "")
+                + (restricted > 0 ? "; " + restricted + " tanesi 'depolanamaz' (yalnızca Magic Bag)." : "."));
         }
 
         void Connect(object sender, EventArgs e)
         {
-            Log("3 saniye içinde oyun penceresine geçin.");
-            var timer = new System.Windows.Forms.Timer { Interval = 3000 };
+            Log(ConnectSeconds + " saniye içinde oyun penceresine geçin.");
+            var timer = new System.Windows.Forms.Timer { Interval = ConnectDelayMs };
             timer.Tick += (s, a) =>
             {
                 timer.Dispose();
@@ -236,13 +261,13 @@ namespace Nayt1
             try
             {
                 Log(name + " başladı.");
-                if (Game.Foreground != window && !Game.Focus(window)) throw new InvalidOperationException("Oyun öne getirilemedi.");
-                await Task.Delay(700, source.Token);
+                if (!Game.BringToFront(window)) throw new InvalidOperationException("Oyun öne getirilemedi.");
+                await Task.Delay(Game.FocusDelayMs, source.Token);
                 await Task.Run(() => work(new Game(window, source.Token)), source.Token);
                 Log(name + " bitti.");
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { Log(name + " durdu: " + ex.Message); }
+            catch (Exception ex) { DevLog.Error("Görev:" + name, ex); Log(name + " durdu: " + ex.Message + " (ayrıntı: nayt1.debug.log)"); }
             finally
             {
                 running = null;
@@ -412,7 +437,13 @@ namespace Nayt1
 
         void Log(string message)
         {
-            if (InvokeRequired) { BeginInvoke((Action<string>)Log, message); return; }
+            DevLog.Write("UI", message);
+            ShowLog(message);
+        }
+
+        void ShowLog(string message)
+        {
+            if (InvokeRequired) { BeginInvoke((Action<string>)ShowLog, message); return; }
             string line = DateTime.Now.ToString("HH:mm:ss") + "  " + message;
             logList.Items.Add(line);
             logList.TopIndex = logList.Items.Count - 1;

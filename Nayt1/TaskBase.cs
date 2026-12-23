@@ -113,6 +113,7 @@ namespace Nayt1
             {
                 State = TaskState.Failed;
                 Result = new TaskResult(TaskState.Failed, ex.Message, ex);
+                DevLog.Error("Görev", ex, Name);
                 log($"Görev hatası: {ex.Message}");
             }
         }

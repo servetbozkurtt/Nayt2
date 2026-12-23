@@ -9,6 +9,27 @@ namespace Nayt1
         public string Icon { get; set; }
         public string Label { get; set; }
         public bool Store { get; set; }
+        /// <summary>Store=true iken: warehouse'a hiç girme, yalnızca Magic Bag'e al (kullanıcı seçer).</summary>
+        public bool MagicBagOnly { get; set; }
+        /// <summary>Tarama ipucundan okundu: "Cannot be traded, sold or stored". Bilgi amaçlı; bu eşya warehouse'a giremez.</summary>
+        public bool CannotStore { get; set; }
+    }
+
+    /// <summary>"Ne olsun" açılır listesinin seçenekleri ve Item ile dönüşümü. Metinler yalnızca burada tanımlı.</summary>
+    public static class ItemChoice
+    {
+        public const string Keep = "Üstümde kalsın";
+        public const string Warehouse = "Depola";
+        public const string BagOnly = "Sadece Magic Bag'e al";
+        public static readonly string[] All = { Keep, Warehouse, BagOnly };
+
+        public static string Of(Item item) { return !item.Store ? Keep : item.MagicBagOnly ? BagOnly : Warehouse; }
+
+        public static void Apply(Item item, string choice)
+        {
+            item.Store = choice == Warehouse || choice == BagOnly;
+            item.MagicBagOnly = choice == BagOnly;
+        }
     }
 
     public class Profile
@@ -23,6 +44,8 @@ namespace Nayt1
         public string HammerKey { get; set; }
         public string HammerPage { get; set; }
         public double SwordRedness { get; set; }
+        /// <summary>Arayüz ölçeği (1920x1080 kaydına göre). 0 = otomatik: 1, ekran/1920 ve ekran/1080 denenir. Otomatik bulamazsa elle girilir.</summary>
+        public double UiScale { get; set; }
 
         public Profile()
         {
@@ -36,6 +59,14 @@ namespace Nayt1
             HammerKey = "7";
             HammerPage = "F1";
             SwordRedness = 40; // videoda: kırık 72-73, yanıp sönme dolu evresi 73-94, gri evre < 0
+        }
+
+        /// <summary>Envanter tuşu; boş bırakılmışsa 'I'. Test düğmesi ve StoreTask aynı kuralı kullanır.</summary>
+        public System.Windows.Forms.Keys InventoryKeyOrDefault()
+        {
+            return string.IsNullOrWhiteSpace(InventoryKey)
+                ? System.Windows.Forms.Keys.I
+                : (System.Windows.Forms.Keys)System.Enum.Parse(typeof(System.Windows.Forms.Keys), InventoryKey, true);
         }
 
         public static Profile Load(string path)

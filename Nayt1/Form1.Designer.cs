@@ -72,7 +72,7 @@
             // 
             this.connect.AutoSize = true;
             this.connect.Name = "connect";
-            this.connect.Text = "Oyunu bağla (5 sn)";
+            this.connect.Text = "Oyunu bağla";
             // 
             // test
             // 

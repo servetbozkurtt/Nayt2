@@ -119,11 +119,8 @@ namespace Nayt1
         /// </summary>
         public static bool IsTargeted(Bitmap frame, string name)
         {
-            var data = frame.LockBits(new Rectangle(Point.Empty, frame.Size), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
-            var pixels = new byte[data.Stride * frame.Height];
-            Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
-            int stride = data.Stride, width = frame.Width, height = frame.Height;
-            frame.UnlockBits(data);
+            var pixels = Vision.Pixels(frame);
+            int stride = frame.Width * 3, width = frame.Width, height = frame.Height;
 
             var white = new bool[width * height];
             for (int y = 0; y < height; y++)

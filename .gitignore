@@ -39,3 +39,11 @@ nayt1.log
 ## Temporary / test artifacts
 tests/fixtures/*.mp4
 tests/fixtures/*.jpeg
+
+## Kayıt sekmesi örnek kareleri (bu PC'de kalır)
+captures/
+**/captures/
+**/debug_*.png
+Nayt1.zip
+**/Nayt1.zip
+**/nayt1.debug.log*

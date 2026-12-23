@@ -17,12 +17,17 @@ namespace Nayt1
         public static readonly Point Chest = new Point(1575, 337);
         public static readonly Point CloseInventory = new Point(1885, 101);
         public static readonly Point CloseWarehouse = new Point(1896, 35);
+        /// <summary>Yığın taşırken çıkan "Please enter the quantity" kutusunun Confirm düğmesi (warehouse başlığına göre kayıtlı; kayıt 165111).</summary>
+        public static readonly Point QuantityConfirm = new Point(1484, 293);
 
         public static Point[] InventorySlots { get { return Grid(1576, 441, 49.1, 49.2, 7, 4); } }
         public static Point[] WarehouseInventorySlots { get { return Grid(1560, 380, 50, 50.2, 7, 4); } }
         public static Point[] MagicBags { get { return new[] { new Point(1373, 328), new Point(1431, 328), new Point(1490, 328) }; } }
         public static Point[] MagicBagTabs { get { return new[] { new Point(1377, 377), new Point(1430, 379), new Point(1483, 379) }; } }
         public static Point[] MagicBagSlots { get { return Grid(1380, 421, 48.5, 50.7, 3, 4); } }
+
+        /// <summary>Pencere adına göre kayıttaki başlık konumu ("inventory" / "warehouse").</summary>
+        public static Point TitleOf(string window) { return window == "inventory" ? InventoryTitle : WarehouseTitle; }
 
         /// <summary>Kayıttaki p noktasının, başlığı match konumunda bulunan penceredeki karşılığı.</summary>
         public static Point Map(Point p, Point recordedTitle, Match match)

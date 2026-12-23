@@ -94,6 +94,7 @@ namespace Nayt1
             }
             catch (Exception ex)
             {
+                DevLog.Error("Ölüm", ex);
                 log($"Death task error: {ex.Message}");
                 return new TaskResult(TaskState.Failed, $"Death task hatası: {ex.Message}", ex);
             }

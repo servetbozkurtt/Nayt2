@@ -64,6 +64,10 @@
     <Compile Include="Profile.cs" />
     <Compile Include="ResolutionContext.cs" />
     <Compile Include="Layout.cs" />
+    <Compile Include="CapturePage.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="DevLog.cs" />
     <Compile Include="StoreTask.cs" />
     <Compile Include="Vision.cs" />
     <Compile Include="Finder.cs" />

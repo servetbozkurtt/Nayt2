@@ -38,22 +38,49 @@ namespace Nayt1
 
         public static bool Focus(IntPtr window) { return SetForegroundWindow(window); }
 
+        /// <summary>Pencere zaten öndeyse true; değilse öne getirmeyi dener. Görev başlatan her yer bunu kullanır.</summary>
+        public static bool BringToFront(IntPtr window) { return Foreground == window || Focus(window); }
+
+        /// <summary>Pencere öne geçtikten sonra girdi göndermeden önce beklenen süre.</summary>
+        public const int FocusDelayMs = 700;
+
         public Rectangle Client()
         {
             RECT r;
             var origin = Point.Empty;
             if (!GetClientRect(Window, out r) || !ClientToScreen(Window, ref origin))
+            {
+                DevLog.Write("Oyun", "Client() başarısız: pencere=0x" + Window.ToString("X") + " win32hata=" + Marshal.GetLastWin32Error());
                 throw new InvalidOperationException("Oyun penceresi bulunamıyor.");
-            if (r.Right == 0 || r.Bottom == 0) throw new InvalidOperationException("Oyun penceresi küçültülmüş.");
+            }
+            if (r.Right == 0 || r.Bottom == 0)
+            {
+                DevLog.Write("Oyun", "Client() boyutu 0 (pencere küçültülmüş olabilir): " + r.Right + "x" + r.Bottom);
+                throw new InvalidOperationException("Oyun penceresi küçültülmüş.");
+            }
             return new Rectangle(origin, new Size(r.Right, r.Bottom));
         }
 
         public Bitmap Capture()
         {
+            var watch = Stopwatch.StartNew();
             var client = Client();
             var bmp = new Bitmap(client.Width, client.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
             using (var g = Graphics.FromImage(bmp))
                 g.CopyFromScreen(client.Location, Point.Empty, client.Size);
+            if (watch.ElapsedMilliseconds > 100)
+                DevLog.Write("Oyun", "Capture YAVAŞ: " + watch.ElapsedMilliseconds + " ms, istemci=" + client);
+            return bmp;
+        }
+
+        /// <summary>Yalnızca istemci içindeki bölgeyi yakalar (tam kareden çok daha hızlı). Bölge istemciye göre; kırpılmış hâli döner.</summary>
+        public Bitmap Capture(Rectangle region)
+        {
+            var client = Client();
+            region.Intersect(new Rectangle(0, 0, client.Width, client.Height));
+            var bmp = new Bitmap(Math.Max(1, region.Width), Math.Max(1, region.Height), System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(bmp))
+                g.CopyFromScreen(client.X + region.X, client.Y + region.Y, 0, 0, region.Size);
             return bmp;
         }
 
@@ -65,44 +92,71 @@ namespace Nayt1
         void EnsureCanSend()
         {
             cancel.ThrowIfCancellationRequested();
-            if (GetForegroundWindow() != Window)
+            var front = GetForegroundWindow();
+            if (front != Window)
+            {
+                string who;
+                try { who = ProcessNameOf(front); } catch { who = "?"; }
+                DevLog.Write("Oyun", "Girdi ENGELLENDİ: öndeki pencere 0x" + front.ToString("X") + " (" + who + "), oyun penceresi 0x" + Window.ToString("X") + ".");
                 throw new InvalidOperationException("Oyun öndeki pencere değil; girdi gönderilmedi.");
+            }
         }
 
         public void Press(Keys key)
         {
-            EnsureCanSend();
-            ushort scan = (ushort)MapVirtualKey((uint)key, 0);
-            Send(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = scan, dwFlags = 0x8 } } });
-            try { Thread.Sleep(60); }
-            finally { Send(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = scan, dwFlags = 0x8 | 0x2 } } }); }
+            Hold(key, 60);
         }
 
         public void Hold(Keys key, int ms)
         {
             EnsureCanSend();
             ushort scan = (ushort)MapVirtualKey((uint)key, 0);
+            DevLog.Write("Oyun", "Tuş basılıyor: " + key + " tarama kodu=0x" + scan.ToString("X2") + " süre=" + ms + " ms");
             Send(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = scan, dwFlags = 0x8 } } });
             try { Wait(ms); }
             finally { Send(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = scan, dwFlags = 0x8 | 0x2 } } }); }
         }
 
-        public void Click(Point p) { Button(p, 0x2, 0x4); }
+        /// <summary>Düğme/pencere tıklaması: yavaş ve güvenilir (üstünde bekler, bırakınca imleci oynatmaz).</summary>
+        public void Click(Point p) { Button(p, 0x2, 0x4, false); }
 
-        public void RightClick(Point p) { Button(p, 0x8, 0x10); }
+        /// <summary>Eşya (yuva) sağ tıklaması: hızlı. Yuvalar düğme gibi hover/uzun basma beklemiyor.</summary>
+        public void RightClick(Point p) { Button(p, 0x8, 0x10, true); }
 
-        void Button(Point p, uint down, uint up)
+        // Oyun arayüzü fareyi kare kare okur. Kayıtta elle yapılan başarılı tıklama: önce düğmenin üstüne gelinip
+        // (vurgu yanıyor), ~150-200 ms basılı tutulmuş ve bırakıldıktan sonra imleç düğmenin üstünde kalmış.
+        // Önceki kod 50 ms üzerinde durup 60 ms basıyor, hemen sonra imleci park ediyordu: oyun tıklamayı iptal ediyordu
+        // (düğme gri oldu ama pencere açılmadı).
+        const int HoverMs = 200, HoldMs = 150, SettleMs = 300;
+
+        void Button(Point p, uint down, uint up, bool fast)
         {
+            int hover = fast ? 40 : HoverMs, hold = fast ? 50 : HoldMs, settle = fast ? 0 : SettleMs;
+            DevLog.Write("Oyun", (down == 0x2 ? "Sol" : "Sağ") + " tık: istemci=" + p + " ekran=" + new Point(Client().X + p.X, Client().Y + p.Y));
             Move(p);
-            Wait(50);
+            Wait(hover);
+            // Kullanıcı fareyi oynattıysa (kayıtta tıklama anında imleç başka yere kaymıştı) tekrar hedefe götür.
+            for (int fix = 1; fix <= 3; fix++)
+            {
+                POINT cursor;
+                GetCursorPos(out cursor);
+                var client = Client();
+                int off = Math.Abs(cursor.X - (client.X + p.X)) + Math.Abs(cursor.Y - (client.Y + p.Y));
+                if (off <= 3) break;
+                DevLog.Write("Oyun", "İmleç hedeften " + off + " px kaymış (fare elle oynatılmış olabilir), yeniden götürülüyor (" + fix + "/3).");
+                Move(p);
+                Wait(hover);
+            }
             EnsureCanSend();
             Mouse(down);
-            try { Thread.Sleep(60); }
+            try { Wait(hold); }
             finally { Mouse(up); }
+            if (settle > 0) Wait(settle); // bırakma işlenene kadar imleç yerinde kalsın
         }
 
         public void Drag(Point from, Point to)
         {
+            DevLog.Write("Oyun", "Sürükle: " + from + " -> " + to);
             Move(from);
             Wait(60);
             EnsureCanSend();
@@ -120,6 +174,13 @@ namespace Nayt1
             finally { Mouse(0x4); }
         }
 
+        /// <summary>İmleci noktaya götürüp bekletir (ipucu kutusu için).</summary>
+        public void Hover(Point p, int ms)
+        {
+            Move(p);
+            Wait(ms);
+        }
+
         /// <summary>İmleci yuva vurgusu ve ipucu penceresi karşılaştırmayı bozmasın diye boş bir noktaya çeker.</summary>
         public void Park()
         {
@@ -127,7 +188,7 @@ namespace Nayt1
             Move(new Point(size.Width / 2, size.Height / 5));
         }
 
-        void Move(Point p)
+        public void Move(Point p)
         {
             EnsureCanSend();
             var client = Client();
@@ -156,9 +217,15 @@ namespace Nayt1
         static void Send(INPUT input)
         {
             if (SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT))) != 1)
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "Girdi gönderilemedi. Uygulamayı yönetici olarak çalıştırmayı deneyin.");
+            {
+                int code = Marshal.GetLastWin32Error();
+                DevLog.Write("Oyun", "SendInput BAŞARISIZ: win32hata=" + code + " (5=erişim reddedildi: oyun yönetici olarak çalışıyor olabilir, UIPI engeli)");
+                throw new Win32Exception(code, "Girdi gönderilemedi. Uygulamayı yönetici olarak çalıştırmayı deneyin.");
+            }
         }
 
+        [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+        [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT point);
         [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
         [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr extra; }
         [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr extra; }

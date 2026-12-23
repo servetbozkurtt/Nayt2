@@ -18,6 +18,7 @@ namespace Nayt1
         static void Main()
         {
             SetProcessDPIAware(); // ekran koordinatları ölçeklenmesin
+            DevLog.Start();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new Form1());
