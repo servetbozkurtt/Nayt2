@@ -38,7 +38,7 @@ namespace Nayt1
 
         public static bool Focus(IntPtr window) { return SetForegroundWindow(window); }
 
-        Rectangle Client()
+        public Rectangle Client()
         {
             RECT r;
             var origin = Point.Empty;

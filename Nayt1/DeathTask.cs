@@ -13,7 +13,6 @@ namespace Nayt1
     {
         static readonly Point Message = new Point(812, 476), Confirm = new Point(958, 645);
 
-        readonly int level; // başlangıç seviyesi (kullanıcı girer)
         readonly Progress target;
         readonly double loss;
 
@@ -21,11 +20,10 @@ namespace Nayt1
         /// Creates a new DeathTask.
         /// </summary>
         /// <param name="game">The game window.</param>
-        /// <param name="level">Starting level.</param>
         /// <param name="target">Target progress.</param>
         /// <param name="loss">EXP loss per death.</param>
         /// <param name="log">Logging action.</param>
-        public DeathTask(Game game, int level, Progress target, double loss, Action<string> log)
+        public DeathTask(Game game, Progress target, double loss, Action<string> log)
             : base(game, log)
         {
             var id = $"DeathTask_{Guid.NewGuid():N}";
@@ -33,7 +31,10 @@ namespace Nayt1
             Name = "Death Task";
             Priority = TaskPriority.High;
 
-            this.level = level;
+            // Çözünüm bağımsızlığı: mevcut oyun penceresi boyutuna göre ölçekleme
+            var clientSize = game.Client().Size;
+            ResolutionContext.Update(clientSize);
+
             this.target = target;
             this.loss = loss;
         }
@@ -49,7 +50,10 @@ namespace Nayt1
             {
                 log("Death task started.");
 
-                var now = new Progress { Level = ReadLevel() ?? level, Exp = ReadExp() };
+                // Seviye oyundan okuma; okunamazsa hata fırla (kullanıcı girişi gerekmez)
+                int? screenLevel = ReadLevel();
+                if (!screenLevel.HasValue) throw new InvalidOperationException("Ekrandan seviye okunamadı.");
+                var now = new Progress { Level = screenLevel.Value, Exp = ReadExp() };
                 int expected = Progress.Deaths(now, target, loss);
                 if (expected == 0)
                 {
@@ -209,13 +213,17 @@ namespace Nayt1
             var message = DeathMessage();
             if (message == null) throw new InvalidOperationException("Ölüm penceresi bulunamadı.");
             game.Click(Layout.Map(Confirm, Message, message.Value));
+            // Confirm butonuna tıklayıncaya kadar oyun UI'sının yanıt vermesi için bekleme
+            game.Wait(1000);
             game.Park();
+            // Ölüm penceresinin kapatılması ve oyunun tekrar aktif olması için bekleme
             for (int i = 0; i < 20; i++)
             {
                 game.Wait(500);
                 if (DeathMessage() == null)
                 {
-                    game.Wait(4000); // Raon Camp yüklenmesi
+                    // Raon Camp (ya da ana menü) yüklenecek kadar bekle
+                    game.Wait(5000);
                     return;
                 }
             }

@@ -9,37 +9,6 @@ using System.Windows.Forms;
 
 namespace Nayt1
 {
-    /// <summary>1920x1080 kayıttaki noktalar. Ekranda bulunan pencere başlığına göre taşınır.</summary>
-    public static class Layout
-    {
-        public static readonly Point InventoryTitle = new Point(1665, 94);
-        public static readonly Point WarehouseTitle = new Point(1650, 32);
-        public static readonly Point Chest = new Point(1575, 337);
-        public static readonly Point CloseInventory = new Point(1885, 101);
-        public static readonly Point CloseWarehouse = new Point(1896, 35);
-
-        public static Point[] InventorySlots { get { return Grid(1576, 441, 49.1, 49.2, 7, 4); } }
-        public static Point[] WarehouseInventorySlots { get { return Grid(1560, 380, 50, 50.2, 7, 4); } }
-        public static Point[] MagicBags { get { return new[] { new Point(1373, 328), new Point(1431, 328), new Point(1490, 328) }; } }
-        public static Point[] MagicBagTabs { get { return new[] { new Point(1377, 377), new Point(1430, 379), new Point(1483, 379) }; } }
-        public static Point[] MagicBagSlots { get { return Grid(1380, 421, 48.5, 50.7, 3, 4); } }
-
-        /// <summary>Kayıttaki p noktasının, başlığı match konumunda bulunan penceredeki karşılığı.</summary>
-        public static Point Map(Point p, Point recordedTitle, Match match)
-        {
-            return new Point(
-                match.At.X + (int)Math.Round((p.X - recordedTitle.X) * match.Scale),
-                match.At.Y + (int)Math.Round((p.Y - recordedTitle.Y) * match.Scale));
-        }
-
-        static Point[] Grid(double x, double y, double dx, double dy, int columns, int rows)
-        {
-            return Enumerable.Range(0, columns * rows)
-                .Select(i => new Point((int)Math.Round(x + dx * (i % columns)), (int)Math.Round(y + dy * (i / columns))))
-                .ToArray();
-        }
-    }
-
     /// <summary>
     /// Task that manages storing items from inventory to warehouse and magic bags.
     /// </summary>
@@ -67,8 +36,13 @@ namespace Nayt1
             Name = "Store Task";
             Priority = TaskPriority.Normal;
 
+            // Çözünüm bağımsızlığı: mevcut oyun penceresi boyutuna göre ölçekleme
+            var clientSize = game.Client().Size;
+            ResolutionContext.Update(clientSize);
+
             dryRun = profile.DryRun;
-            inventoryKey = (Keys)Enum.Parse(typeof(Keys), profile.InventoryKey, true);
+            // InventoryKey VIP key'li oyunlarda kullanılır; opsiyonel olduğu için boşsa Varsayılan 'I' tuşu
+            inventoryKey = string.IsNullOrWhiteSpace(profile.InventoryKey) ? Keys.I : (Keys)Enum.Parse(typeof(Keys), profile.InventoryKey, true);
             wanted = profile.Items.Where(i => i.Store).Select(i => Vision.FromBase64(i.Icon)).ToList();
         }
 
@@ -146,20 +120,48 @@ namespace Nayt1
         /// <returns>List of found bitmaps.</returns>
         public List<Bitmap> Scan()
         {
+            // Eğer envanter zaten kapalıysa aç
             bool wasOpen = Find("inventory") != null;
-            OpenInventory();
+            if (!wasOpen) OpenInventory();
+
+            // Inventory tamamen açılana kadar bekle (animasyon süresi)
+            // Envanter başlığı görünene kadar en fazla 3 saniye dene
+            for (int i = 0; i < 30; i++)
+            {
+                game.Wait(100);
+                if (Find("inventory") != null) break;
+            }
+
             game.Park();
-            game.Wait(300);
-            var icons = new List<Bitmap>();
+
+            // Tek bir ekran görüntüsü alıp tüm slotları ondan oku (performans)
             using (var frame = game.Capture())
+            {
+                // Inventory match'i yoksa (ilk kez açılıyorsa) şimdi bulmaya çalış
+                if (inventory.At == default(Point))
+                {
+                    var match = Find("inventory");
+                    if (match == null)
+                    {
+                        if (!wasOpen) CloseInventory();
+                        throw new InvalidOperationException("Envanter penceresi bulunamadı. Ekranda envanter görünmüyor.");
+                    }
+                    inventory = match.Value;
+                }
+
+                var icons = new List<Bitmap>();
                 foreach (var slot in Layout.InventorySlots)
                 {
                     var icon = Vision.Icon(frame, Inv(slot), inventory.Scale);
-                    if (Vision.IsEmpty(icon) || icons.Any(x => Vision.SameItem(x, icon))) icon.Dispose();
-                    else icons.Add(icon);
+                    if (Vision.IsEmpty(icon) || icons.Any(x => Vision.SameItem(x, icon)))
+                        icon.Dispose();
+                    else
+                        icons.Add(icon);
                 }
-            if (!wasOpen) CloseInventory();
-            return icons;
+
+                if (!wasOpen) CloseInventory();
+                return icons;
+            }
         }
 
         Point Inv(Point recorded) { return Layout.Map(recorded, Layout.InventoryTitle, inventory); }

@@ -58,11 +58,46 @@ namespace Nayt1
             calculate.Click += Calculate;
             startDeath.Click += StartDeath;
             connect.Click += Connect;
-            test.Click += (s, e) => Start("Tuş denemesi", game =>
+            test.Click += (s, e) =>
+        {
+            // Eğer görev çalışıyorsa durdur
+            if (running != null)
             {
-                game.Press((Keys)Enum.Parse(typeof(Keys), profile.InventoryKey, true));
-                Log("Inventory tuşu gönderildi. Oyunda pencere açıldı/kapandıysa girdi çalışıyor.");
-            });
+                Stop("Durduruldu.");
+                return;
+            }
+            
+            // Test için profilden inventory tuşu, yoksa 'I' varsayılanı
+            Keys key = string.IsNullOrWhiteSpace(profile.InventoryKey) ? Keys.I : (Keys)Enum.Parse(typeof(Keys), profile.InventoryKey, true);
+            
+            // Oyunu bul
+            var window = Game.Find(profile.ProcessName);
+            if (window == IntPtr.Zero)
+            {
+                Log("Oyun bulunamadı. Önce 'Oyunu bağla'.");
+                return;
+            }
+            
+            // Oyun öne getir
+            if (Game.Foreground != window && !Game.Focus(window))
+            {
+                Log("Oyun öne getirilemedi.");
+                return;
+            }
+            
+            // 700ms bekle (oyun penceresine geçiş için)
+            try { Task.Delay(700).Wait(); } catch { }
+            
+            // USERINPUTWATCHER'I TAMAMEN KALDIRDIK - Direk oyun ile tuş gönderimi
+            // Global hook interferes with game input processing
+            var directGame = new Game(window, CancellationToken.None);
+            directGame.Press(key);
+            
+            // Inventory'ın açılması için bekleme
+            try { Task.Delay(500).Wait(); } catch { }
+            
+            Log($"Test tuşu gönderildi ({key}). Oyunda inventory açılması bekleniyor.");
+        };
             scan.Click += (s, e) => Start("Tarama", game =>
             {
                 var icons = new StoreTask(game, profile, Log).Scan();
@@ -119,7 +154,7 @@ namespace Nayt1
             double loss = Loss;
             Start("Hesaplama", game =>
             {
-                var task = new DeathTask(game, level, target, loss, Log);
+                var task = new DeathTask(game, target, loss, Log);
                 var now = new Progress { Level = task.ReadLevel() ?? level, Exp = task.ReadExp() };
                 int deaths = Progress.Deaths(now, target, loss);
                 BeginInvoke((Action)(() =>
@@ -136,14 +171,13 @@ namespace Nayt1
         void StartDeath(object sender, EventArgs e)
         {
             var target = Target;
-            int level = (int)currentLevel.Value;
             double loss = Loss;
             var answer = MessageBox.Show(this,
                 deathPlan.Text + "\n\nKaybedilen EXP geri alınamaz.\nGenie ve otomatik pot kapalı, doğma noktası Raon Camp olmalı.\n\nBaşlansın mı?",
                 "Ölüm döngüsü", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.OK) return;
             startDeath.Enabled = false;
-            Start("Ölüm döngüsü", game => new DeathTask(game, level, target, loss, Log).Run());
+            Start("Ölüm döngüsü", game => new DeathTask(game, target, loss, Log).Run());
         }
 
         void ShowItems()
@@ -173,8 +207,8 @@ namespace Nayt1
 
         void Connect(object sender, EventArgs e)
         {
-            Log("5 saniye içinde oyun penceresine geçin.");
-            var timer = new System.Windows.Forms.Timer { Interval = 5000 };
+            Log("3 saniye içinde oyun penceresine geçin.");
+            var timer = new System.Windows.Forms.Timer { Interval = 3000 };
             timer.Tick += (s, a) =>
             {
                 timer.Dispose();
@@ -204,8 +238,7 @@ namespace Nayt1
                 Log(name + " başladı.");
                 if (Game.Foreground != window && !Game.Focus(window)) throw new InvalidOperationException("Oyun öne getirilemedi.");
                 await Task.Delay(700, source.Token);
-                using (new UserInputWatcher(() => Stop("Fare/klavye kullanıldı, görev durdu.")))
-                    await Task.Run(() => work(new Game(window, source.Token)), source.Token);
+                await Task.Run(() => work(new Game(window, source.Token)), source.Token);
                 Log(name + " bitti.");
             }
             catch (OperationCanceledException) { }

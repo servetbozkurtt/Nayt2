@@ -63,6 +63,7 @@
     <Compile Include="Game.cs" />
     <Compile Include="Profile.cs" />
     <Compile Include="ResolutionContext.cs" />
+    <Compile Include="Layout.cs" />
     <Compile Include="StoreTask.cs" />
     <Compile Include="Vision.cs" />
     <Compile Include="Finder.cs" />
