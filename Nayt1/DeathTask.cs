@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Windows.Forms;
 using System.Threading;
@@ -7,18 +7,20 @@ using System.Threading.Tasks;
 namespace Nayt1
 {
     /// <summary>
-    /// Task that manages the death loop - killing monsters until a target level/exp is reached.
+    /// Ölüm döngüsü: hedef seviye/EXP'e inene kadar canavara öldürt, doğ, tekrarla.
+    /// Süreler sabit değil, olaylara bağlı (Burning Skeleton çok vurur, Skeleton Champion az: ölüm süresi değişir).
     /// </summary>
     public class DeathTask : TaskBase
     {
         static readonly Point Message = new Point(812, 476), Confirm = new Point(958, 645);
 
+        /// <summary>Hiçbir olay olmadan (ölüm penceresi vb.) beklenebilecek en uzun süre; yalnızca takılma emniyeti, tempo değil.</summary>
+        const int WatchdogSeconds = 300;
+
         readonly Progress target;
         readonly double loss;
+        Point? lastPos;     // en son okunan konum (yalnızca teşhis ve doğma yüklemesi için)
 
-        /// <summary>
-        /// Creates a new DeathTask.
-        /// </summary>
         /// <param name="game">The game window.</param>
         /// <param name="target">Target progress.</param>
         /// <param name="loss">EXP loss per death.</param>
@@ -26,58 +28,58 @@ namespace Nayt1
         public DeathTask(Game game, Progress target, double loss, Action<string> log)
             : base(game, log)
         {
-            var id = $"DeathTask_{Guid.NewGuid():N}";
-            Id = id;
+            Id = $"DeathTask_{Guid.NewGuid():N}";
             Name = "Death Task";
             Priority = TaskPriority.High;
 
             // Çözünüm bağımsızlığı: mevcut oyun penceresi boyutuna göre ölçekleme
             var clientSize = game.Client().Size;
             ResolutionContext.Update(clientSize);
+            DevLog.Write("Ölüm", "DeathTask oluşturuldu: istemci=" + clientSize + " hedef=" + target + " ölüm başı kayıp=%" + loss);
 
             this.target = target;
             this.loss = loss;
         }
 
-        /// <summary>
-        /// Runs the death task asynchronously.
-        /// </summary>
-        /// <param name="cancellationToken">Token to monitor for cancellation.</param>
-        /// <returns>A task result.</returns>
         protected override async Task<TaskResult> RunAsync(CancellationToken cancellationToken)
         {
             try
             {
                 log("Death task started.");
 
-                // Seviye oyundan okuma; okunamazsa hata fırla (kullanıcı girişi gerekmez)
                 int? screenLevel = ReadLevel();
+                DevLog.Write("Ölüm", "Ekrandan okunan seviye=" + (screenLevel.HasValue ? screenLevel.Value.ToString() : "OKUNAMADI (sol üst 'LvNN' yazısı eşleşmedi)"));
                 if (!screenLevel.HasValue) throw new InvalidOperationException("Ekrandan seviye okunamadı.");
                 var now = new Progress { Level = screenLevel.Value, Exp = ReadExp() };
                 int expected = Progress.Deaths(now, target, loss);
                 if (expected == 0)
                 {
-                    log("Zaten hedefte: " + now);
-                    return new TaskResult(TaskState.Completed, "Zaten hedef seviyede.");
+                    log("Bir ölüm daha hedefin altına düşürür: " + now + " (hedef " + target + ", ölüm başı %" + loss + ")");
+                    return new TaskResult(TaskState.Completed, "Hedefe daha fazla ölünemez (altına düşülür).");
                 }
 
                 // Tahminin biraz üstünde kesin sınır: seviye geçişlerinde yüzde tam tutmaz.
                 int limit = expected + (now.Level - target.Level) + 2;
-                log($"Şu an {now}, hedef {target}: yaklaşık {expected} ölüm.");
+                log($"Şu an {now}, hedef {target}: {expected} ölüm (hedefin altına inmez).");
 
                 for (int deaths = 1; deaths <= limit; deaths++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
+                    DevLog.Write("Ölüm", "--- Döngü " + deaths + "/" + limit + " başladı, şu an " + now);
+                    var loopWatch = System.Diagnostics.Stopwatch.StartNew();
                     if (DeathMessage() == null) Die();
+                    else DevLog.Write("Ölüm", "Ölüm penceresi zaten açık, saldırı atlandı.");
                     Progress after = ReadAfterDeath(now);
                     double lost = now.Total - after.Total;
                     log($"{deaths}. ölüm: {after} (kayıp %{lost.ToString("0.00")})");
 
                     Respawn();
-                    if (after.Total <= target.Total)
+                    DevLog.Write("Ölüm", "Döngü " + deaths + " bitti: " + loopWatch.Elapsed.TotalSeconds.ToString("0.0") + " sn, kayıp=%" + lost.ToString("0.00"));
+                    // Hedefin altına inmemeli: bir ölüm daha hedefin altına düşürecekse dur.
+                    if (after.Total - loss < target.Total - 1e-9)
                     {
-                        log($"Hedefe ulaşıldı: {after}");
+                        log($"Hedefe ulaşıldı: {after} (bir ölüm daha hedefin altına düşürür)");
                         return new TaskResult(TaskState.Completed, $"Hedefe ulaşıldı: {after}");
                     }
 
@@ -100,19 +102,17 @@ namespace Nayt1
             }
         }
 
-        /// <summary>
-        /// Reads the current level from the screen.
-        /// </summary>
-        /// <returns>The level, or null if unreadable.</returns>
         public int? ReadLevel()
         {
-            using (var frame = game.Capture()) return Hud.Level(frame);
+            using (var frame = game.Capture())
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                int? level = Hud.Level(frame);
+                DevLog.Write("Ölüm", "Seviye okuma: " + (level.HasValue ? level.Value.ToString() : "null") + " (" + watch.ElapsedMilliseconds + " ms, kare=" + frame.Width + "x" + frame.Height + ")");
+                return level;
+            }
         }
 
-        /// <summary>
-        /// Reads the EXP from the screen.
-        /// </summary>
-        /// <returns>The EXP percentage.</returns>
         public double ReadExp()
         {
             for (int i = 0; i < 10; i++)
@@ -120,72 +120,164 @@ namespace Nayt1
                 using (var frame = game.Capture())
                 {
                     double? exp = Hud.Exp(frame);
-                    if (exp != null) return exp.Value;
+                    if (exp != null) { DevLog.Write("Ölüm", "EXP okundu: " + exp.Value.ToString("0.00") + " (deneme " + (i + 1) + ")"); return exp.Value; }
+                    DevLog.Write("Ölüm", "EXP okunamadı (deneme " + (i + 1) + "/10): 'exp' etiketi bulunamadı ya da rakamlar tanınmadı");
                 }
                 game.Wait(300);
             }
             throw new InvalidOperationException("EXP okunamadı.");
         }
 
+        /// <summary>Oyundaki konum yazısını okur ("Karus 1045, 986"). Okunamazsa null (neden logda).</summary>
+        Point? ReadPosition(Bitmap frame = null)
+        {
+            bool own = frame == null;
+            if (own) frame = game.Capture();
+            try
+            {
+                var p = Hud.Position(frame);
+                if (p == null) DevLog.Write("Ölüm", "Konum okunamadı: " + Hud.LastPositionTrace);
+                else lastPos = p;
+                return p;
+            }
+            finally { if (own) frame.Dispose(); }
+        }
+
         /// <summary>
-        /// Attacks the current target.
+        /// Ölene kadar: hedef seç, seçili doğrulanınca R'ye BİR kez bas (otomatik saldırı; canavara kendisi yürür), ölüm
+        /// penceresini bekle. Hedef kaybolursa (canavar öldü) yenisini seçip yine bir kez R basar.
         /// </summary>
         void Die()
         {
-            Attack();
-            for (int i = 1; i <= 120; i++)
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            string current = Engage();
+            if (current == null) { RecordDeath(watch); return; }
+
+            // Yeni doğan karakter yanıp söner (koruma süresi): bu sırada R canavara yürütmez. Karakter ne yürüyorsa ne de
+            // hedefin canı düşüyorsa (≈2 sn) hedef hâlâ seçiliyken R'ye yeniden basılır; tam doğunca canavara yönelir.
+            int polls = 0, misses = 0, idle = 0;
+            Point? prevPos = null; double? prevHp = null;
+            while (true)
             {
-                game.Wait(500);
-                if (DeathMessage() != null) return;
-                if (i == 50) Attack();
+                game.Wait(400);
+                if (watch.Elapsed.TotalSeconds > WatchdogSeconds)
+                    throw new InvalidOperationException(WatchdogSeconds + " sn içinde ölünmedi (takılma emniyeti). Hedef=" + current + ", son konum=" + (lastPos.HasValue ? lastPos.Value.ToString() : "?"));
+                using (var frame = game.Capture())
+                {
+                    if (DeathMessage(frame, ++polls % 12 == 0) != null) { RecordDeath(watch); return; }
+                    var pos = ReadPosition(frame);
+                    var hp = Hud.TargetHealth(frame);
+                    bool moved = pos.HasValue && prevPos.HasValue && Distance(pos.Value, prevPos.Value) >= 1;
+                    bool fighting = hp.HasValue && prevHp.HasValue && Math.Abs(hp.Value - prevHp.Value) >= 0.01;
+                    prevPos = pos; prevHp = hp;
+                    if (moved || fighting) idle = 0;
+                    else if (++idle >= 5 && hp.HasValue)
+                    {
+                        idle = 0;
+                        game.Press(Keys.R);
+                        DevLog.Write("Ölüm", "Hareket/hasar yok (≈2 sn): R yeniden basıldı (yeni doğan koruması olabilir). Konum=" + (pos.HasValue ? pos.Value.ToString() : "?") + " hedef canı=" + hp.Value.ToString("0.00"));
+                    }
+                    if (polls % 3 != 0) continue;
+                    // İki ardışık "seçili değil" = hedef öldü/kayboldu.
+                    if (Hud.IsTargeted(frame, current)) { misses = 0; continue; }
+                    if (++misses < 2) continue;
+                }
+                misses = 0;
+                DevLog.Write("Ölüm", "'" + current + "' artık seçili değil (öldü/kayboldu): yeni hedef seçiliyor.");
+                current = Engage();
+                if (current == null) { RecordDeath(watch); return; }
             }
-            throw new InvalidOperationException("60 saniyede ölünmedi.");
+        }
+
+        void RecordDeath(System.Diagnostics.Stopwatch watch)
+        {
+            DevLog.Write("Ölüm", "Ölüm penceresi görüldü: " + watch.Elapsed.TotalSeconds.ToString("0.0") + " sn sonra");
+        }
+
+        string FindTarget(int turns, int looks)
+        {
+            return SelectTarget(Preferred, turns, looks) ?? SelectTarget(Fallback, turns, looks);
         }
 
         /// <summary>
-        /// Selects and attacks a target monster.
+        /// Hedef seçip saldırıyı başlatır. Menzilde canavar yoksa ileri (ekranda yukarı) yürüyüp Z ile tekrar arar.
+        /// Karakter her ölümden sonra aynı doğma noktasında başladığı için yön sabit; canavar bulununca R
+        /// canavara doğru yürür. Ölüm penceresi açılırsa null döner. R yalnızca hedef SEÇİLİ doğrulandıktan sonra basılır.
         /// </summary>
-        void Attack()
+        string Engage()
         {
-            string target = SelectTarget(Preferred) ?? SelectTarget(Fallback);
-            if (DeathMessage() != null) return;
-            if (target == null)
-                throw new InvalidOperationException("Burning Skeleton veya Skeleton Champion hedeflenemedi; saldırılmadı.");
-            log($"Hedef: {target}");
-            game.Press(Keys.R);
+            int empty = 0;
+            for (int attempt = 1; attempt <= 60; attempt++)
+            {
+                string name = FindTarget(2, 2);
+                if (DeathMessage() != null) { DevLog.Write("Ölüm", "Hedef seçilirken ölüm penceresi açıldı."); return null; }
+                if (name != null)
+                {
+                    log($"Hedef: {name}");
+                    game.Press(Keys.R); // tek seferlik otomatik saldırı
+                    DevLog.Write("Ölüm", "R basıldı (hedef '" + name + "' seçili doğrulanmıştı).");
+                    return name;
+                }
+                SearchWalk(++empty);
+            }
+            throw new InvalidOperationException("60 aramada canavar bulunamadı (menzilde canavar yok).");
         }
 
         /// <summary>
-        /// Selects a target by name.
+        /// Menzilde canavar yok: fareyi basılı tutarak 1,5 sn ileri yürür. İlk turlarda doğrudan yukarı (canavarlar doğma
+        /// noktasının kuzeyinde), bulunamazsa sağa/sola hafif açılarla tarar. Sonuç Z ile Engage içinde kontrol edilir.
         /// </summary>
-        /// <param names>Monster names to try.</param>
-        /// <returns>The selected target name, or null.</returns>
-        string SelectTarget(string[] names)
+        void SearchWalk(int step)
         {
-            for (int turn = 0; turn < 8; turn++)
+            var size = game.Client().Size;
+            double s = size.Height / 1080.0;
+            int[] angles = { 0, 0, 25, -25, 0, 50, -50 };   // derece; 0 = ekranda yukarı, + = sağa
+            double angle = angles[(step - 1) % angles.Length] * Math.PI / 180.0;
+            int radius = (int)Math.Round(150 * s); // karakterden uzağa tıklamak karakteri çok uzağa götürüyor: yakın nokta
+            var aim = new Point(size.Width / 2 + (int)Math.Round(radius * Math.Sin(angle)), size.Height / 2 - (int)Math.Round(radius * Math.Cos(angle)));
+            DevLog.Write("Ölüm", "Menzilde canavar yok (arama " + step + "): fare basılı yukarıya yürünüyor, açı=" + (int)(angle * 180 / Math.PI) + " ekran noktası=" + aim);
+            game.MouseDown(aim);
+            try { game.Wait(1500); }
+            finally { game.MouseUp(); }
+        }
+
+        /// <summary>Z ile en yakın düşmanı seç, adı verilen canavarlardan biri seçildiyse adını döndür.</summary>
+        string SelectTarget(string[] names, int turns = 3, int looks = 2)
+        {
+            for (int turn = 1; turn <= turns; turn++)
             {
                 game.Press(Keys.Z);
-                game.Wait(400);
-                using (var frame = game.Capture())
-                    foreach (var name in names)
-                        if (Hud.IsTargeted(frame, name)) return name;
-                game.Hold(Keys.D, 400);
+                game.Wait(250);
+                for (int look = 1; look <= looks; look++)
+                {
+                    using (var frame = game.Capture())
+                        foreach (var name in names)
+                        {
+                            var watch = System.Diagnostics.Stopwatch.StartNew();
+                            bool targeted = Hud.IsTargeted(frame, name);
+                            DevLog.Write("Ölüm", "Hedef denemesi " + turn + "/" + turns + " bakış " + look + "/" + looks + ": '" + name + "' " + (targeted ? "SEÇİLİ" : "seçili değil") + " (" + watch.ElapsedMilliseconds + " ms)");
+                            if (targeted) return name;
+                        }
+                    if (look < looks) game.Wait(120);
+                }
             }
+            DevLog.Write("Ölüm", "Hedef bulunamadı: " + string.Join(", ", names));
             return null;
         }
 
-        /// <summary>
-        /// Reads progress after a death.
-        /// </summary>
-        /// <param name="before">Progress before death.</param>
-        /// <returns>Progress after death.</returns>
+        static double Distance(Point a, Point b)
+        {
+            double dx = a.X - b.X, dy = a.Y - b.Y;
+            return Math.Sqrt(dx * dx + dy * dy);
+        }
+
         Progress ReadAfterDeath(Progress before)
         {
             for (int i = 0; i < 10; i++)
             {
                 game.Wait(500);
                 double exp = ReadExp();
-                if (Math.Abs(exp - before.Exp) <= 0.001) continue;
+                if (Math.Abs(exp - before.Exp) <= 0.001) { DevLog.Write("Ölüm", "EXP henüz değişmedi (" + exp.ToString("0.00") + "), deneme " + (i + 1) + "/10"); continue; }
                 Progress after = before.After(exp);
                 after.Level = ReadLevel() ?? after.Level;
                 return after;
@@ -193,46 +285,77 @@ namespace Nayt1
             throw new InvalidOperationException("Ölümden sonra EXP değişmedi.");
         }
 
-        /// <summary>
-        /// Checks if a death message is on screen.
-        /// </summary>
-        /// <returns>The death message match, or null.</returns>
-        Match? DeathMessage()
+        Match? DeathMessage(bool everywhere = false)
         {
-            using (var frame = game.Capture())
+            using (var frame = game.Capture()) return DeathMessage(frame, everywhere);
+        }
+
+        Match? DeathMessage(Bitmap frame, bool everywhere)
+        {
+            var middle = new Rectangle(frame.Width / 4, frame.Height / 5, frame.Width / 2, frame.Height * 3 / 5);
+            return FindWindow(frame, "death", DeathHint, everywhere, middle);
+        }
+
+        /// <summary>Ölüm penceresi ekranın ortasında: kayıttaki başlık konumu, ekran merkezine göre (±150x80 px, ölçekli).</summary>
+        static Rectangle DeathHint(Size frame, double[] scales)
+        {
+            Rectangle area = Rectangle.Empty;
+            foreach (double s in scales)
             {
-                var middle = new Rectangle(frame.Width / 4, frame.Height / 5, frame.Width / 2, frame.Height * 3 / 5);
-                return Finder.Window(frame, "death", Finder.Scales(frame.Size), null, middle);
+                int x = frame.Width / 2 + (int)Math.Round((Message.X - ResolutionContext.BaseResolution.Width / 2) * s);
+                int y = frame.Height / 2 + (int)Math.Round((Message.Y - ResolutionContext.BaseResolution.Height / 2) * s);
+                var box = new Rectangle(x - (int)(150 * s), y - (int)(80 * s), (int)(300 * s) + 1, (int)(160 * s) + 1);
+                area = area.IsEmpty ? box : Rectangle.Union(area, box);
             }
+            return area;
         }
 
         /// <summary>
-        /// Respawns after death.
+        /// Doğma onayı. Onay düğmesine çok hızlı tıklanınca oyun tıklamayı algılamıyor ve döngü takılıyor:
+        /// her denemede basılı tutma süresi uzatılır, pencerenin kapanması (olay) doğrulanır.
+        /// Sonra dünya yüklenene kadar (konum yazısı iki okumada aynı) beklenir; sabit süre yok.
         /// </summary>
         void Respawn()
         {
-            var message = DeathMessage();
+            var message = DeathMessage(true);
             if (message == null) throw new InvalidOperationException("Ölüm penceresi bulunamadı.");
-            game.Click(Layout.Map(Confirm, Message, message.Value));
-            // Confirm butonuna tıklayıncaya kadar oyun UI'sının yanıt vermesi için bekleme
-            game.Wait(1000);
-            game.Park();
-            // Ölüm penceresinin kapatılması ve oyunun tekrar aktif olması için bekleme
-            for (int i = 0; i < 20; i++)
+            var confirmAt = Layout.Map(Confirm, Message, message.Value);
+            DevLog.Write("Ölüm", "Respawn: pencere=" + message.Value.At + " ölçek=" + message.Value.Scale.ToString("0.###") + " onay düğmesi=" + confirmAt);
+
+            bool closed = false;
+            for (int attempt = 1; attempt <= 4 && !closed; attempt++)
             {
-                game.Wait(500);
-                if (DeathMessage() == null)
+                int hold = 150 + 150 * (attempt - 1);
+                DevLog.Write("Ölüm", "Onay tıklaması " + attempt + "/4 (basılı tutma " + hold + " ms)");
+                game.Click(confirmAt, hold);
+                game.Park();
+                // Pencere kapandı mı? İki ardışık yokluk (geçiş karartması tek karede yanıltmasın).
+                int absent = 0;
+                for (int i = 0; i < 16 && absent < 2; i++)
                 {
-                    // Raon Camp (ya da ana menü) yüklenecek kadar bekle
-                    game.Wait(5000);
-                    return;
+                    game.Wait(250);
+                    absent = DeathMessage() == null ? absent + 1 : 0;
                 }
+                closed = absent >= 2;
+                if (!closed) DevLog.Write("Ölüm", "Onay tıklaması algılanmadı, ölüm penceresi hâlâ açık.");
             }
-            throw new InvalidOperationException("Ölüm penceresi kapanmadı.");
+            if (!closed) throw new InvalidOperationException("Ölüm penceresi kapanmadı (onay düğmesine 4 kez tıklandı).");
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Point? previous = null;
+            while (true)
+            {
+                if (watch.Elapsed.TotalSeconds > 60) throw new InvalidOperationException("Doğduktan sonra oyun 60 sn içinde yüklenmedi (konum yazısı okunamıyor).");
+                game.Wait(300);
+                var p = ReadPosition();
+                if (p.HasValue && previous.HasValue && p.Value == previous.Value) break;
+                previous = p;
+            }
+            DevLog.Write("Ölüm", "Doğma tamam: konum=" + lastPos + ", yüklenme " + watch.Elapsed.TotalSeconds.ToString("0.0") + " sn");
         }
 
         // Preferred and fallback monster names
         static readonly string[] Preferred = { "Burning Skeleton" };
-        static readonly string[] Fallback = { "Burning Skeleton", "Skeleton Champion" };
+        static readonly string[] Fallback = { "Skeleton Champion" };
     }
 }

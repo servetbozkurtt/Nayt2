@@ -57,7 +57,12 @@ namespace Nayt1
             hammerPage.SelectedIndexChanged += (s, e) => { profile.HammerPage = (string)hammerPage.SelectedItem; Save(); };
             hammer.CheckedChanged += (s, e) => { profile.Hammer = hammer.Checked; brokenWeapon.Reset(); hammered = false; Save(); };
             hammerKey.SelectedIndexChanged += (s, e) => { profile.HammerKey = (string)hammerKey.SelectedItem; Save(); };
-            currentLevel.ValueChanged += (s, e) => startDeath.Enabled = false;
+            currentLevel.ValueChanged += (s, e) =>
+            {
+                startDeath.Enabled = false;
+                // Ölerek seviye atlanamaz: hedef seviye şu anki seviyeyi aşamaz.
+                targetLevel.Maximum = currentLevel.Value;
+            };
             targetLevel.ValueChanged += (s, e) => startDeath.Enabled = false;
             targetExp.ValueChanged += (s, e) => startDeath.Enabled = false;
             premium.SelectedIndexChanged += (s, e) => startDeath.Enabled = false;
@@ -114,6 +119,25 @@ namespace Nayt1
             };
             btnImport.Click += BtnImportProfile_Click;
             Controls.Add(btnImport);
+
+            // Her zaman üstte: oyunun üstünde kalır (Alt+Tab gerekmez). Pencere öne geçse de odağı oyun alır; girdi için
+            // oyunun ön planda olması yine gerekir, bu yüzden Start oyunu öne getirir.
+            var alwaysOnTop = new CheckBox
+            {
+                Text = "Her zaman üstte",
+                Location = new Point(235, 466),
+                AutoSize = true,
+                Checked = profile.AlwaysOnTop
+            };
+            TopMost = alwaysOnTop.Checked;
+            alwaysOnTop.CheckedChanged += (s, e) =>
+            {
+                TopMost = alwaysOnTop.Checked;
+                profile.AlwaysOnTop = alwaysOnTop.Checked;
+                Save();
+                DevLog.Write("UI", "Her zaman üstte: " + alwaysOnTop.Checked);
+            };
+            Controls.Add(alwaysOnTop);
         }
 
         void WireGrid()
@@ -164,18 +188,35 @@ namespace Nayt1
             double loss = Loss;
             Start("Hesaplama", game =>
             {
-                var task = new DeathTask(game, target, loss, Log);
+                var task = NewDeathTask(game, target, loss);
                 var now = new Progress { Level = task.ReadLevel() ?? level, Exp = task.ReadExp() };
                 int deaths = Progress.Deaths(now, target, loss);
+                if (target.Level > now.Level || target.Total >= now.Total)
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        currentLevel.Value = now.Level;
+                        deathPlan.Text = "Şu an " + now + "; hedef " + target + " bundan yüksek ya da aynı: ölerek yükselinemez, hesap yapılmadı.";
+                        startDeath.Enabled = false;
+                        Log(deathPlan.Text);
+                        Activate();
+                    }));
+                    return;
+                }
                 BeginInvoke((Action)(() =>
                 {
                     currentLevel.Value = now.Level;
-                    deathPlan.Text = "Şu an " + now + " → hedef " + target + ": yaklaşık " + deaths + " ölümü";
+                    deathPlan.Text = "Şu an " + now + " → hedef " + target + ": " + deaths + " ölüm (hedefin altına inmez)" + (deaths == 0 ? "; bir ölüm bile hedefin altına düşürür." : "");
                     startDeath.Enabled = deaths > 0;
                     Log(deathPlan.Text);
                     Activate();
                 }));
             });
+        }
+
+        DeathTask NewDeathTask(Game game, Progress target, double loss)
+        {
+            return new DeathTask(game, target, loss, Log);
         }
 
         void StartDeath(object sender, EventArgs e)
@@ -187,7 +228,7 @@ namespace Nayt1
                 "Ölüm döngüsü", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.OK) return;
             startDeath.Enabled = false;
-            Start("Ölüm döngüsü", game => new DeathTask(game, target, loss, Log).Run());
+            Start("Ölüm döngüsü", game => NewDeathTask(game, target, loss).Run());
         }
 
         void ShowItems()
@@ -230,6 +271,24 @@ namespace Nayt1
                 + (restricted > 0 ? "; " + restricted + " tanesi 'depolanamaz' (yalnızca Magic Bag)." : "."));
         }
 
+        /// <summary>Bağlanınca oyundan seviyeyi okur; şu anki ve hedef seviyeyi aynı değere ayarlar (ölerek seviye çıkılamaz).</summary>
+        void ReadCurrentLevel()
+        {
+            Start("Seviye okuma", game =>
+            {
+                var task = NewDeathTask(game, Target, Loss);
+                int? level = task.ReadLevel();
+                if (level == null) { Log("Oyundan seviye okunamadı; seviyeyi elle girin."); return; }
+                BeginInvoke((Action)(() =>
+                {
+                    currentLevel.Value = level.Value;
+                    targetLevel.Value = level.Value;
+                    DevLog.Write("Ölüm", "Bağlanınca okunan seviye=" + level.Value + ": şu anki ve hedef seviye buna ayarlandı.");
+                    Log("Oyundaki seviye: " + level.Value + " (şu anki ve hedef seviye buna ayarlandı).");
+                }));
+            });
+        }
+
         void Connect(object sender, EventArgs e)
         {
             Log(ConnectSeconds + " saniye içinde oyun penceresine geçin.");
@@ -242,6 +301,7 @@ namespace Nayt1
                 profile.ProcessName = Game.ProcessNameOf(window);
                 Save();
                 Log("Bağlandı: " + profile.ProcessName);
+                ReadCurrentLevel();
             };
             timer.Start();
         }
@@ -437,7 +497,26 @@ namespace Nayt1
 
         void Log(string message)
         {
-            DevLog.Write("UI", message);
+            // Görevler (StoreTask/DeathTask) bu metodu delege ile çağırır; log satırına Form1.Log değil, mesajı yazan görev kodu işlensin.
+            string member = "Log", file = "Form1.cs"; int line = 0;
+            try
+            {
+                var trace = new System.Diagnostics.StackTrace(1, true);
+                foreach (var frame in trace.GetFrames())
+                {
+                    var method = frame.GetMethod();
+                    if (method == null || method.DeclaringType == null) continue;
+                    var type = method.DeclaringType;
+                    if (type == typeof(Form1) || (type.DeclaringType == typeof(Form1))) continue; // Form1 ve onun lambda sınıfları
+                    member = method.Name;
+                    // async/lambda iç sınıfı ("<RunAsync>d__8") -> asıl metot adı
+                    if (type.Name.StartsWith("<") && type.Name.IndexOf('>') > 1) member = type.Name.Substring(1, type.Name.IndexOf('>') - 1);
+                    file = frame.GetFileName() ?? ""; line = frame.GetFileLineNumber();
+                    break;
+                }
+            }
+            catch { }
+            DevLog.Write("UI", message, member, file, line);
             ShowLog(message);
         }
 

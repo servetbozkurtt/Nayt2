@@ -26,12 +26,12 @@ namespace Nayt1
             return new Progress { Level = Level - 1, Exp = exp };
         }
 
-        /// <summary>Hedefe inmek için gereken ölüm sayısı; loss: ölüm başına yüzde.</summary>
+        /// <summary>Hedefin ALTINA düşmeden yapılabilecek en çok ölüm sayısı (aşağı yuvarlanır); loss: ölüm başına yüzde.</summary>
         public static int Deaths(Progress from, Progress to, double loss)
         {
             if (loss <= 0) return 0;
             double need = from.Total - to.Total;
-            return need <= 0 ? 0 : (int)Math.Ceiling(need / loss - 1e-9);
+            return need <= 0 ? 0 : (int)Math.Floor(need / loss + 1e-9);
         }
     }
 }

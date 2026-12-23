@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -10,6 +12,27 @@ namespace Nayt1
     public abstract class TaskBase : IDisposable
     {
         protected readonly Game game;
+
+        readonly Dictionary<string, Point> lastSeen = new Dictionary<string, Point>();
+
+        /// <summary>
+        /// Pencere/iletişim kutusu arama (tüm görevler için ortak). Sırayla: son görüldüğü yerin yakını, beklenen yerin dar
+        /// bölgesi (<paramref name="hint"/>; ~0,1 sn), en son <paramref name="everywhere"/> ise geniş bölge (~2 sn; yalnızca gerekirse).
+        /// </summary>
+        protected Match? FindWindow(Bitmap frame, string window, Func<Size, double[], Rectangle> hint, bool everywhere, Rectangle? wide = null)
+        {
+            var scales = Finder.Scales(frame.Size);
+            Match? match = null;
+            Point at;
+            if (lastSeen.TryGetValue(window, out at))
+                match = Finder.Window(frame, window, scales, at);
+            if (match == null)
+                match = Finder.Window(frame, window, scales, null, hint(frame.Size, scales));
+            if (match == null && everywhere)
+                match = Finder.Window(frame, window, scales, null, wide);
+            if (match != null) lastSeen[window] = match.Value.At;
+            return match;
+        }
         protected Profile profile;
         protected Action<string> log;
         protected CancellationTokenSource cts;

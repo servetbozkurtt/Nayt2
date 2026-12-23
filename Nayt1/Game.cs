@@ -120,6 +120,9 @@ namespace Nayt1
         /// <summary>Düğme/pencere tıklaması: yavaş ve güvenilir (üstünde bekler, bırakınca imleci oynatmaz).</summary>
         public void Click(Point p) { Button(p, 0x2, 0x4, false); }
 
+        /// <summary>Basılı tutma süresi verilen yavaş tıklama (tıklamayı algılamayan düğmeler için uzatılır).</summary>
+        public void Click(Point p, int holdMs) { Button(p, 0x2, 0x4, false, holdMs); }
+
         /// <summary>Eşya (yuva) sağ tıklaması: hızlı. Yuvalar düğme gibi hover/uzun basma beklemiyor.</summary>
         public void RightClick(Point p) { Button(p, 0x8, 0x10, true); }
 
@@ -129,9 +132,9 @@ namespace Nayt1
         // (düğme gri oldu ama pencere açılmadı).
         const int HoverMs = 200, HoldMs = 150, SettleMs = 300;
 
-        void Button(Point p, uint down, uint up, bool fast)
+        void Button(Point p, uint down, uint up, bool fast, int holdOverride = 0)
         {
-            int hover = fast ? 40 : HoverMs, hold = fast ? 50 : HoldMs, settle = fast ? 0 : SettleMs;
+            int hover = fast ? 40 : HoverMs, hold = holdOverride > 0 ? holdOverride : fast ? 50 : HoldMs, settle = fast ? 0 : SettleMs;
             DevLog.Write("Oyun", (down == 0x2 ? "Sol" : "Sağ") + " tık: istemci=" + p + " ekran=" + new Point(Client().X + p.X, Client().Y + p.Y));
             Move(p);
             Wait(hover);
@@ -173,6 +176,18 @@ namespace Nayt1
             }
             finally { Mouse(0x4); }
         }
+
+        /// <summary>Sol tuşu noktada basılı tutar (oyunda basılı tutarak yürüme: karakter imlecin yönüne gider). Bırakmak için <see cref="MouseUp"/>.</summary>
+        public void MouseDown(Point p)
+        {
+            Move(p);
+            Wait(40);
+            EnsureCanSend();
+            Mouse(0x2);
+        }
+
+        /// <summary>Basılı tutulan sol tuşu bırakır (güvenli: basılı değilse zararsız).</summary>
+        public void MouseUp() { Mouse(0x4); }
 
         /// <summary>İmleci noktaya götürüp bekletir (ipucu kutusu için).</summary>
         public void Hover(Point p, int ms)

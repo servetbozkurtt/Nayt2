@@ -74,13 +74,90 @@ namespace Nayt1
             }
         }
 
+        /// <summary>Son Position() okumasının nedeni (teşhis logu için).</summary>
+        public static string LastPositionTrace = "";
+
+        const int PositionFontPx = 10; // kayıtta konum yazısı Verdana 9-10 px ile eşleşti (7 px yüksek rakamlar)
+        const string PositionFont = "Verdana";
+        static List<Bitmap> digitTemplates;
+        static List<Rectangle> digitBoxes;
+
+        static void BuildDigitTemplates()
+        {
+            if (digitTemplates != null) return;
+            var bitmaps = new List<Bitmap>(); var boxes = new List<Rectangle>();
+            for (int d = 0; d <= 9; d++)
+            {
+                var bmp = new Bitmap(24, 24);
+                using (var g = Graphics.FromImage(bmp))
+                using (var font = new Font(PositionFont, PositionFontPx, GraphicsUnit.Pixel))
+                {
+                    g.Clear(Color.Black);
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.SingleBitPerPixelGridFit;
+                    g.DrawString(d.ToString(), font, Brushes.White, 2, 2, StringFormat.GenericTypographic);
+                }
+                int left = 24, top = 24, right = -1, bottom = -1;
+                for (int y = 0; y < 24; y++)
+                    for (int x = 0; x < 24; x++)
+                        if (IsInk(bmp.GetPixel(x, y))) { left = Math.Min(left, x); top = Math.Min(top, y); right = Math.Max(right, x); bottom = Math.Max(bottom, y); }
+                bitmaps.Add(bmp); boxes.Add(Rectangle.FromLTRB(left, top, right + 1, bottom + 1));
+            }
+            digitBoxes = boxes; digitTemplates = bitmaps;
+        }
+
+        /// <summary>
+        /// Sol üstteki "Karus 1045, 986" konum yazısı (HP/MP çubuklarının altı). Etiket (ülke adı) atlanır, sağdan
+        /// ayrılan rakamlar okunur. Emin değilse null; neden <see cref="LastPositionTrace"/> içinde.
+        /// </summary>
+        public static Point? Position(Bitmap frame)
+        {
+            BuildDigitTemplates();
+            double s = Math.Max(1.0, frame.Height / 1080.0);
+            var band = new Rectangle((int)(52 * s), (int)(75 * s), (int)(125 * s), (int)(16 * s));
+            band.Intersect(new Rectangle(Point.Empty, frame.Size));
+            var glyphs = Glyphs(frame, band);
+            if (glyphs.Count < 6) { LastPositionTrace = "konum yazısı bulunamadı (karakter=" + glyphs.Count + ", bölge=" + band + ")"; return null; }
+            // Etiket ("Karus") ile sayı arasındaki boşluk en büyüğü (~7 px); virgülden sonraki boşluk daha dar (~3 px).
+            int first = 0, widest = 0;
+            for (int i = 0; i + 1 < glyphs.Count; i++)
+            {
+                int gap = glyphs[i + 1].X - glyphs[i].Right;
+                if (gap >= 5 * s && gap > widest) { widest = gap; first = i + 1; }
+            }
+            string text = "";
+            for (int i = first; i < glyphs.Count; i++)
+            {
+                var glyph = glyphs[i];
+                if (glyph.Height <= 5 * s && glyph.Width <= 3 * s) { text += ","; continue; }
+                double[] shape = Shape(frame, glyph);
+                int best = -1; double bestScore = 0.30;
+                for (int d = 0; d <= 9; d++)
+                {
+                    double[] t = Shape(digitTemplates[d], digitBoxes[d]);
+                    double sum = 0;
+                    for (int k = 0; k < GlyphWidth * GlyphHeight; k++) sum += Math.Abs(shape[k] - t[k]);
+                    double score = sum / (GlyphWidth * GlyphHeight) + Math.Abs(shape[GlyphWidth * GlyphHeight] - t[GlyphWidth * GlyphHeight]) * 0.3;
+                    if (score < bestScore) { bestScore = score; best = d; }
+                }
+                if (best < 0) { LastPositionTrace = "rakam tanınmadı: kutu=" + glyph + " metin='" + text + "'"; return null; }
+                text += best;
+            }
+            var parts = text.Split(',');
+            int x, y;
+            if (parts.Length == 2 && int.TryParse(parts[0], out x) && int.TryParse(parts[1], out y)) { LastPositionTrace = "okundu: " + text; return new Point(x, y); }
+            LastPositionTrace = "biçim anlaşılamadı: '" + text + "'";
+            return null;
+        }
+
         public static double? Exp(Bitmap frame)
         {
+            // Ölçek ResolutionContext'ten değil karenin kendi boyutundan (görev başka çözünürlükte açılmış olabilir).
+            double heightScale = frame.Height / (double)ResolutionContext.BaseResolution.Height;
             var bottom = new Rectangle(
                 0,
-                frame.Height - (int)(60 * ResolutionContext.ScaleY),
+                frame.Height - (int)(60 * heightScale),
                 frame.Width / 2,
-                (int)(60 * ResolutionContext.ScaleY));
+                (int)(60 * heightScale));
             string text = ReadAfter(frame, "exp", bottom);
             double exp;
             // Biçim her zaman iki ondalıklı; eksik okunan rakam sayıyı değiştirmesin.
@@ -117,7 +194,92 @@ namespace Nayt1
         /// Adı verilen canavar seçili mi: adı ekranda (Verdana 13 px) görünmeli ve üstünde yeşil hedef
         /// üçgeni olmalı. Seçili olmayan canavarların adı da görünebildiği için üçgen şart.
         /// </summary>
+        /// <summary>Son başarılı IsTargeted'te yeşil hedef üçgeninin merkezi (canavarın ekrandaki yeri için).</summary>
+        public static Point LastMarker;
+        /// <summary>Son başarılı IsTargeted'te canavar adının üst orta noktası.</summary>
+        public static Point LastNameTop;
+
+        /// <summary>
+        /// Ekranın üst ortasındaki hedef can çubuğunun doluluğu (0-1). Hedef seçili değilse null.
+        /// Kırmızı çubuk ~210 px (1080p), en çok kırmızı içeren satırın uzunluğu doluluğu verir.
+        /// </summary>
+        public static double? TargetHealth(Bitmap frame)
+        {
+            double s = frame.Height / 1080.0;
+            var area = new Rectangle((int)(830 * s), (int)(28 * s), (int)(240 * s), (int)(36 * s));
+            area.Intersect(new Rectangle(Point.Empty, frame.Size));
+            if (area.Width < 10) return null;
+            var px = Vision.Pixels(frame, area);
+            int best = 0;
+            for (int y = 0; y < area.Height; y++)
+            {
+                int count = 0;
+                for (int x = 0; x < area.Width; x++)
+                {
+                    int i = (y * area.Width + x) * 3;
+                    int b = px[i], g = px[i + 1], r = px[i + 2];
+                    if (r > 140 && g < 70 && b < 70) count++;
+                }
+                best = Math.Max(best, count);
+            }
+            if (best < 12 * s) return null;
+            return Math.Min(1.0, best / (205.0 * s));
+        }
+
+        /// <summary>
+        /// Seçili hedefin adı, ekranın üst ortasındaki can çubuğunun üstünde yeşil yazıyla görünür (canavar ekranın kenarında ya da
+        /// başka şeylerin arkasında olsa da). Yazıyı verilen ada göre eşler; aranan ad değilse false.
+        /// </summary>
         public static bool IsTargeted(Bitmap frame, string name)
+        {
+            return TargetBanner(frame, name); // bant yoksa/başka adsa seçili değil
+        }
+
+        /// <summary>
+        /// Üst ortadaki hedef adı bandı: yazı canavarın seviyesine göre yeşil/beyaz/sarı olabilir ama hep koyu konturludur.
+        /// Koyu pikselli sütunların kapsadığı genişlik, Verdana kalın yazının ölçülen genişliğiyle (kalibrasyon katsayısıyla)
+        /// karşılaştırılır; iki ad arasındaki fark ~%12 olduğundan ad ayırt edilir. Ayrıca can çubuğu görünür olmalı.
+        /// </summary>
+        static bool TargetBanner(Bitmap frame, string name)
+        {
+            LastBannerWidth = 0;
+            double sc = frame.Height / 1080.0;
+            if (TargetHealth(frame) == null) return false; // can çubuğu yok: hedef seçili değil
+            int x0 = (int)(780 * sc), x1 = Math.Min(frame.Width, (int)(1140 * sc)), y0 = (int)(8 * sc), y1 = (int)(28 * sc);
+            var pixels = Vision.Pixels(frame);
+            int stride = frame.Width * 3, min = int.MaxValue, max = -1;
+            for (int x = x0; x < x1; x++)
+            {
+                int c = 0;
+                for (int y = y0; y < y1; y++)
+                {
+                    int i = y * stride + x * 3;
+                    if (pixels[i] + pixels[i + 1] + pixels[i + 2] < 110) c++;
+                }
+                if (c >= 2) { if (x < min) min = x; if (x > max) max = x; }
+            }
+            if (max < 0) return false;
+            double width = (max - min + 1) / sc;
+            LastBannerWidth = width;
+            double center = (min + max) / 2.0 / sc;
+            if (Math.Abs(center - 952) > 40) return false;
+
+            double expected;
+            using (var bmp = new Bitmap(8, 8))
+            using (var g = Graphics.FromImage(bmp))
+            using (var font = new Font("Verdana", 11, FontStyle.Bold, GraphicsUnit.Pixel))
+            {
+                g.PageUnit = GraphicsUnit.Pixel;
+                expected = g.MeasureString(name, font, 10000, StringFormat.GenericTypographic).Width * BannerFactor;
+            }
+            return Math.Abs(width - expected) <= expected * 0.035;
+        }
+
+        /// <summary>Ölçülen bant genişliği / Verdana-kalın-11px genişliği (iki farklı ad ve kareyle ölçüldü: 1,070 ve 1,072).</summary>
+        const double BannerFactor = 1.071;
+        public static double LastBannerWidth;
+
+        static bool IsTargetedAboveMonster(Bitmap frame, string name)
         {
             var pixels = Vision.Pixels(frame);
             int stride = frame.Width * 3, width = frame.Width, height = frame.Height;
@@ -150,7 +312,7 @@ namespace Nayt1
                         if (miss > allowedMiss) continue;
                         for (int k = 0; k < blank.Count && noise <= allowedNoise; k++)
                             if (white[origin + blank[k]]) noise++;
-                        if (noise <= allowedNoise && HasMarker(pixels, stride, frame.Size, left + w / 2, top, scale)) return true;
+                        if (noise <= allowedNoise && HasMarker(pixels, stride, frame.Size, left + w / 2, top, scale)) { LastNameTop = new Point(left + w / 2, top); return true; }
                     }
             }
             return false;
@@ -170,22 +332,25 @@ namespace Nayt1
         static bool HasMarker(byte[] pixels, int stride, Size size, int center, int nameTop, double scale)
         {
             int half = (int)(40 * scale), count = 0;
+            long sumX = 0, sumY = 0;
             for (int y = Math.Max(0, nameTop - (int)(110 * scale)); y < nameTop - 5; y++)
                 for (int x = Math.Max(0, center - half); x < Math.Min(size.Width, center + half); x++)
                 {
                     int i = y * stride + x * 3; // BGR
                     int b = pixels[i], g = pixels[i + 1], r = pixels[i + 2];
-                    if (g > 160 && g * 10 > r * 12 && g * 10 > b * 13) count++;
+                    if (g > 160 && g * 10 > r * 12 && g * 10 > b * 13) { count++; sumX += x; sumY += y; }
                 }
-            return count > 300 * scale * scale;
+            bool found = count > 300 * scale * scale;
+            if (found) LastMarker = new Point((int)(sumX / count), (int)(sumY / count));
+            return found;
         }
 
         /// <summary>Verdana yazısının sıkı maskesi.</summary>
-        static bool[,] Render(string text, int size)
+        static bool[,] Render(string text, int size, bool bold = false)
         {
             using (var bmp = new Bitmap(size * (text.Length + 2), size * 2))
             using (var g = Graphics.FromImage(bmp))
-            using (var font = new Font("Verdana", size, GraphicsUnit.Pixel))
+            using (var font = new Font("Verdana", size, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel))
             {
                 g.Clear(Color.Black);
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.SingleBitPerPixelGridFit;

@@ -440,21 +440,9 @@ namespace Nayt1
         {
             using (var frame = game.Capture())
             {
-                var scales = Finder.Scales(frame.Size);
-                Point at;
-                Match? match = null;
-                if (lastSeen.TryGetValue(window, out at))
-                    match = Finder.Window(frame, window, scales, at);
-                // Önce beklenen yerin dar bölgesi (~0,1 sn). Tüm bölgeyi taramak ~2,3 sn sürüyor; yalnızca istenirse yapılır.
-                if (match == null)
-                    match = Finder.Window(frame, window, scales, null, HintArea(frame, window, scales));
-                if (match == null && searchEverywhere)
-                    match = Finder.Window(frame, window, scales);
-                if (match != null)
-                {
-                    lastSeen[window] = match.Value.At;
-                    if (window == "inventory") inventory = match.Value;
-                }
+                // Tüm bölgeyi taramak ~2,3 sn sürüyor; yalnızca istenirse yapılır.
+                var match = FindWindow(frame, window, (size, scales) => HintArea(size, window, scales), searchEverywhere);
+                if (match != null && window == "inventory") inventory = match.Value;
                 return match;
             }
         }
@@ -464,7 +452,7 @@ namespace Nayt1
         /// yerleşiyor: x = ekran genişliği - (1920 - kayıtlı x) * ölçek, y = kayıtlı y * ölçek. Pencere açılırken
         /// kayarak geldiği için yatayda geniş (±100 px), dikeyde dar tutuldu. Bulunamazsa tam aramaya düşülür.
         /// </summary>
-        static Rectangle HintArea(Bitmap frame, string window, double[] scales)
+        static Rectangle HintArea(Size frame, string window, double[] scales)
         {
             var title = Layout.TitleOf(window);
             Rectangle area = Rectangle.Empty;
@@ -535,6 +523,6 @@ namespace Nayt1
         }
 
         // Shared last-seen cache
-        readonly Dictionary<string, Point> lastSeen = new Dictionary<string, Point>();
+
     }
 }

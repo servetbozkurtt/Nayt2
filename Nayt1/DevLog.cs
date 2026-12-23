@@ -59,10 +59,18 @@ namespace Nayt1
             catch { return false; }
         }
 
-        public static void Write(string area, string message)
+        /// <summary>
+        /// Satır biçimi: zaman [iş parçacığı] [alan] mesaj  @Sınıf.Metot:satır
+        /// Sonundaki @... kaydı yazan kod yeridir (derleme anında eklenir): hata ayıklarken doğrudan oraya gidilir.
+        /// </summary>
+        public static void Write(string area, string message,
+            [System.Runtime.CompilerServices.CallerMemberName] string member = "",
+            [System.Runtime.CompilerServices.CallerFilePath] string file = "",
+            [System.Runtime.CompilerServices.CallerLineNumber] int lineNumber = 0)
         {
             if (path == null) return;
-            string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " [T" + Thread.CurrentThread.ManagedThreadId.ToString("00") + "] [" + area + "] " + message + Environment.NewLine;
+            string where = "  @" + System.IO.Path.GetFileNameWithoutExtension(file) + "." + member + ":" + lineNumber;
+            string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " [T" + Thread.CurrentThread.ManagedThreadId.ToString("00") + "] [" + area + "] " + message + where + Environment.NewLine;
             try { lock (gate) File.AppendAllText(path, line, Encoding.UTF8); }
             catch { }
         }

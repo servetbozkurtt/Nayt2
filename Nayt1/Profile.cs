@@ -46,10 +46,13 @@ namespace Nayt1
         public double SwordRedness { get; set; }
         /// <summary>Arayüz ölçeği (1920x1080 kaydına göre). 0 = otomatik: 1, ekran/1920 ve ekran/1080 denenir. Otomatik bulamazsa elle girilir.</summary>
         public double UiScale { get; set; }
+        /// <summary>Nayt1 penceresi her zaman diğer pencerelerin üstünde (oyun üstünde Alt+Tab gerekmez).</summary>
+        public bool AlwaysOnTop { get; set; }
 
         public Profile()
         {
             ProcessName = "KnightOnLine";
+            AlwaysOnTop = true;
             InventoryKey = "I";
             DryRun = true;
             BagOpacity = 0.45; // videoda: dolu 0.56-0.66, sönük faz < 0.37

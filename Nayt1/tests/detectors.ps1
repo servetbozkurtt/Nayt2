@@ -105,8 +105,8 @@ foreach ($case in @(@('death\dead.png', 50.74), @('death\respawn-point.png', 55.
     Check "EXP okunur: $($case[1]) -> $exp" ($null -ne $exp -and [math]::Abs($exp - $case[1]) -lt 0.001)
 }
 function P($level, $exp) { $p = [Nayt1.Progress]::new(); $p.Level = $level; $p.Exp = $exp; $p }
-Check 'DC premium ölüm sayısı (54 %50.74 -> 54 %40 = 5)' ([Nayt1.Progress]::Deaths((P 54 50.74), (P 54 40), 2.5) -eq 5)
-Check 'seviye geçişli hesap (54 %3 -> 53 %90, %5 = 3)' ([Nayt1.Progress]::Deaths((P 54 3), (P 53 90), 5) -eq 3)
+Check 'DC premium ölüm sayısı (54 %50.74 -> 54 %40 = 4, hedefin altına inmez)' ([Nayt1.Progress]::Deaths((P 54 50.74), (P 54 40), 2.5) -eq 4)
+Check 'seviye geçişli hesap (54 %3 -> 53 %90, %5 = 2)' ([Nayt1.Progress]::Deaths((P 54 3), (P 53 90), 5) -eq 2)
 $down = (P 54 1).After(98.5)
 Check 'yüzde yükselince seviye düşer' ($down.Level -eq 53 -and $down.Exp -eq 98.5)
 $threw = $false; try { [void](P 54 50).After(51) } catch { $threw = $true }
@@ -118,9 +118,12 @@ foreach ($name in 'death\dead.png', 'death\respawn-point.png', 'death\walking.pn
 }
 
 # Hedef doğrulama
-$targeted = Load "$PSScriptRoot\fixtures\death\target.png"
-Check 'seçili Burning Skeleton tanınır' ([Nayt1.Hud]::IsTargeted($targeted, 'Burning Skeleton'))
-Check 'Burning Skeleton, Champion sanılmaz' (-not [Nayt1.Hud]::IsTargeted($targeted, 'Skeleton Champion'))
+$burning = Load "$PSScriptRoot\fixtures\death\target-burning.png"
+$champion = Load "$PSScriptRoot\fixtures\death\target-champion.png"
+Check 'seçili Burning Skeleton tanınır' ([Nayt1.Hud]::IsTargeted($burning, 'Burning Skeleton'))
+Check 'Burning Skeleton, Champion sanılmaz' (-not [Nayt1.Hud]::IsTargeted($burning, 'Skeleton Champion'))
+Check 'seçili Skeleton Champion tanınır (kenardaki canavar)' ([Nayt1.Hud]::IsTargeted($champion, 'Skeleton Champion'))
+Check 'Champion, Burning sanılmaz' (-not [Nayt1.Hud]::IsTargeted($champion, 'Burning Skeleton'))
 Check 'hedef yokken eşleşme yok' (-not [Nayt1.Hud]::IsTargeted((Load "$PSScriptRoot\fixtures\death\walking.png"), 'Burning Skeleton'))
 Check 'başka canavar kabul edilmez' (-not [Nayt1.Hud]::IsTargeted($inv, 'Burning Skeleton'))
 
