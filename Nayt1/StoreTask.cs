@@ -127,7 +127,7 @@ namespace Nayt1
         {
             if (Find("inventory") != null) { DevLog.Write("Depo", "OpenInventory: zaten açık, tuşa basılmadı."); return; }
             // I tuşu aç/kapa yapar: açık envanteri yanlışlıkla kapatmamak için basmadan önce bir kez daha bak.
-            game.Wait(250);
+            game.Wait(120);
             if (Find("inventory") != null) { DevLog.Write("Depo", "OpenInventory: ikinci kontrolde açık bulundu, tuşa basılmadı."); return; }
             DevLog.Write("Depo", "OpenInventory: iki kontrolde de kapalı, " + inventoryKey + " basılıyor.");
             game.Press(inventoryKey);
@@ -445,9 +445,10 @@ namespace Nayt1
                 Match? match = null;
                 if (lastSeen.TryGetValue(window, out at))
                     match = Finder.Window(frame, window, scales, at);
-                if (match == null && (searchEverywhere || !lastSeen.ContainsKey(window)))
+                // Önce beklenen yerin dar bölgesi (~0,1 sn). Tüm bölgeyi taramak ~2,3 sn sürüyor; yalnızca istenirse yapılır.
+                if (match == null)
                     match = Finder.Window(frame, window, scales, null, HintArea(frame, window, scales));
-                if (match == null && (searchEverywhere || !lastSeen.ContainsKey(window)))
+                if (match == null && searchEverywhere)
                     match = Finder.Window(frame, window, scales);
                 if (match != null)
                 {
@@ -492,8 +493,8 @@ namespace Nayt1
             for (int i = 0; i < tries; i++)
             {
                 game.Wait(100);
-                // İlk 0,5 sn yalnızca beklenen yerde ara (hızlı); görünmezse tüm bölgeye bak.
-                var match = Find(window, visible && i >= 5);
+                // Dar bölge yeter (pencere kayarken bile bölge içinde); tüm bölge taraması (~2,3 sn) yalnızca 2 sn sonra.
+                var match = Find(window, visible && i >= 20);
                 if (!visible && match == null)
                 {
                     DevLog.Write("Depo", "WaitFor(" + window + ") kapandı: deneme=" + (i + 1) + " süre=" + waited.ElapsedMilliseconds + " ms");

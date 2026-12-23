@@ -42,7 +42,7 @@ namespace Nayt1
         public static bool BringToFront(IntPtr window) { return Foreground == window || Focus(window); }
 
         /// <summary>Pencere öne geçtikten sonra girdi göndermeden önce beklenen süre.</summary>
-        public const int FocusDelayMs = 700;
+        public const int FocusDelayMs = 200;
 
         public Rectangle Client()
         {
