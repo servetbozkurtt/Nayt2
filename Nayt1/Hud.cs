@@ -312,6 +312,40 @@ namespace Nayt1
         /// üçgeni olmalı. Seçili olmayan canavarların adı da görünebildiği için üçgen şart.
         /// </summary>
         /// <summary>Son başarılı IsTargeted'te yeşil hedef üçgeninin merkezi (canavarın ekrandaki yeri için).</summary>
+        /// <summary>
+        /// Karakterin kendi HP ve MP doluluğu (0-1); sol üstteki kırmızı/mavi çubuklar. Çubuklar boşaldıkça sağdan koyulaşır:
+        /// dolu sütunlar sayılır, en sağdaki dolu sütun oranı verir. Yazı (sayılar) satırlarına bakılmaz, yalnızca çubuğun
+        /// üst ve alt kenar satırları okunur. Çubuk okunamazsa (ör. arayüz kapalı) ilgili değer null.
+        /// </summary>
+        public static void Vitals(Bitmap frame, out double? hp, out double? mp)
+        {
+            hp = Bar(frame, new Rectangle(28, 36, 189, 12), true);
+            mp = Bar(frame, new Rectangle(28, 52, 189, 12), false);
+        }
+
+        static double? Bar(Bitmap frame, Rectangle reference, bool red)
+        {
+            var area = UiSpace.TopLeft(frame.Size, reference);
+            if (area.Width < 20 || area.Height < 8) return null;
+            var px = Vision.Pixels(frame, area);
+            int[] rows = { 1, area.Height - 2 }; // sayı yazısı ortada; kenar satırları temiz
+            int last = -1, filledColumns = 0;
+            for (int x = 0; x < area.Width; x++)
+            {
+                bool filled = false;
+                foreach (int y in rows)
+                {
+                    int i = (y * area.Width + x) * 3;
+                    int b = px[i], g = px[i + 1], r = px[i + 2];
+                    if (red ? (r > 110 && g < 80 && b < 80) : (b > 120 && b > r + 60)) filled = true;
+                }
+                if (filled) { last = x; filledColumns++; }
+            }
+            // Çubuk hiç görünmüyorsa (dolu sütun yok): ya HP 0 ya okunamıyor; ikisini ayıramayız, güvenli taraf: null.
+            if (filledColumns < 3) return null;
+            return Math.Min(1.0, (last + 1.0) / area.Width);
+        }
+
         public static Point LastMarker;
         /// <summary>Son başarılı IsTargeted'te canavar adının üst orta noktası.</summary>
         public static Point LastNameTop;

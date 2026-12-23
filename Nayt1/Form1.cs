@@ -23,9 +23,17 @@ namespace Nayt1
         readonly FullBagDetector brokenWeapon = new FullBagDetector(); // aynı kural: yeterince uzun süre kesintisiz
         readonly Indicator bagIndicator = Indicator.Bag();
         readonly Indicator durabilityIndicator = Indicator.Durability();
-        bool watching, hammered;
+        bool watching, hammered, dumpedDurability;
+        double lastRight = -999, lastLeft = -999;
 
         CancellationTokenSource running;
+        /// <summary>Çalışan görevin sekmesi ("VIP"/"ÖLÜM"): sekme durdur düğmesi yalnızca kendi sekmesinin görevini durdurur.</summary>
+        string runningTab;
+        /// <summary>Genel Durdur basılınca false: izleme, otomatik aktarım, skill/pot ve görevler yeniden "Oyunu bağla" denene kadar kapalı.</summary>
+        bool connected = true;
+        SkillPage skillPage;
+        CapturePage capturePage;
+        const string TabVip = "VIP", TabDeath = "ÖLÜM";
 
         bool handled;
 
@@ -44,7 +52,32 @@ namespace Nayt1
             profilePath = Path.Combine(folder, "profile.json");
             profile = Profile.Load(profilePath);
             profile.Items = new List<Item>(); // liste her açılışta boş başlar; eşyalar taramayla dolar
-            tabs.TabPages.Add(new CapturePage(() => profile.ProcessName, Log));
+            if (profile.Skills == null) profile.Skills = new List<TimedSkill>();
+            skillPage = new SkillPage(profile, Save, Log, () => connected ? Game.Find(profile.ProcessName) : IntPtr.Zero, () => StopTab("Skill"));
+            tabs.TabPages.Add(skillPage);
+            capturePage = new CapturePage(() => profile.ProcessName, Log);
+            tabs.TabPages.Add(capturePage);
+            var stopVip = new Button { Text = "Bu sekmeyi durdur", AutoSize = true };
+            stopVip.Click += (s, e) => StopTab(TabVip);
+            vipButtons.Controls.Add(stopVip);
+            var stopDeath = new Button { Text = "Bu sekmeyi durdur", AutoSize = true };
+            stopDeath.Click += (s, e) => StopTab(TabDeath);
+            deathPanel.Controls.Add(stopDeath);
+            // Hammer ayarlarının başlıkları: açılır kutular neyi seçtirdiğini söylemiyordu.
+            foreach (var pair in new[] { Tuple.Create<string, Control>("Skill barı sayfası:", hammerPage), Tuple.Create<string, Control>("Tuş:", hammerKey) })
+            {
+                var caption = new Label { Text = pair.Item1, AutoSize = true, Margin = new Padding(6, 8, 0, 0) };
+                buttons.Controls.Add(caption);
+                buttons.Controls.SetChildIndex(caption, buttons.Controls.IndexOf(pair.Item2));
+            }
+            var moveOthers = new CheckBox
+            {
+                Text = "Listede olmayan eşyaları da taşı (önce VIP, yoksa Magic Bag; 'Üstümde kalsın' kalır)",
+                AutoSize = true,
+                Checked = profile.MoveOthers
+            };
+            moveOthers.CheckedChanged += (s, e) => { profile.MoveOthers = moveOthers.Checked; Save(); DevLog.Write("UI", "Listede olmayan eşyalar taşınsın: " + moveOthers.Checked); };
+            vipButtons.Controls.Add(moveOthers);
             WireGrid();
             ShowItems();
 
@@ -82,7 +115,7 @@ namespace Nayt1
                     game.Press(key);
                     game.Wait(500); // envanterin açılması için
                     Log("Test tuşu gönderildi (" + key + "). Oyunda inventory açılması bekleniyor.");
-                });
+                }, TabVip);
             };
             scan.Click += (s, e) =>
             {
@@ -96,9 +129,9 @@ namespace Nayt1
                 {
                     var found = new StoreTask(game, profile, Log).Scan();
                     BeginInvoke((Action)(() => { ApplyScan(found); Activate(); }));
-                });
+                }, TabVip);
             };
-            transfer.Click += (s, e) => Start("Aktarım", game => new StoreTask(game, profile, Log).Run());
+            transfer.Click += (s, e) => Start("Aktarım", game => new StoreTask(game, profile, Log).Run(), TabVip);
             stop.Click += (s, e) => Stop("Durduruldu.");
             monitor.Tick += Watch;
             monitor.Start();
@@ -244,7 +277,7 @@ namespace Nayt1
                 "Ölüm döngüsü", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.OK) return;
             startDeath.Enabled = false;
-            Start("Ölüm döngüsü", game => NewDeathTask(game, target, loss, knownLevel).Run());
+            Start("Ölüm döngüsü", game => NewDeathTask(game, target, loss, knownLevel).Run(), TabDeath);
         }
 
         void ShowItems()
@@ -318,6 +351,7 @@ namespace Nayt1
                 var window = Game.Foreground;
                 if (window == Handle) { Log("Oyun penceresine geçilmedi."); return; }
                 profile.ProcessName = Game.ProcessNameOf(window);
+                connected = true;
                 Save();
                 Log("Bağlandı: " + profile.ProcessName);
                 ReadCurrentLevel();
@@ -330,13 +364,15 @@ namespace Nayt1
         /// </summary>
         /// <param name="name">Task name.</param>
         /// <param name="work">The work to execute.</param>
-        async void Start(string name, Action<Game> work)
+        async void Start(string name, Action<Game> work, string tab = null)
         {
             if (running != null) { Log("Başka bir görev çalışıyor."); return; }
+            if (!connected) { Log("Bağlantı kesik (Durdur'a basıldı): önce 'Oyunu bağla'."); return; }
             var window = Game.Find(profile.ProcessName);
             if (window == IntPtr.Zero) { Log("Oyun bulunamadı. Önce 'Oyunu bağla'."); return; }
 
             var source = running = new CancellationTokenSource();
+            runningTab = tab;
             try
             {
                 Log(name + " başladı.");
@@ -350,20 +386,49 @@ namespace Nayt1
             finally
             {
                 running = null;
+                runningTab = null;
                 source.Dispose();
             }
         }
 
         void Stop(string reason)
         {
-            if (reason == "Durduruldu.") auto.Checked = hammer.Checked = false;
+            if (reason == "Durduruldu.")
+            {
+                // Genel durdur: oyunla her türlü etkileşimi keser (görev, otomatik aktarım, hammer, skill/pot, kayıt) ve bağlantıyı düşürür.
+                auto.Checked = hammer.Checked = false;
+                skillPage.Stop();
+                capturePage.Stop();
+                connected = false;
+                status.Text = "Bağlantı kesildi: devam için 'Oyunu bağla'.";
+                DevLog.Write("UI", "GENEL DURDUR: görev, otomatik aktarım, hammer, skill/pot ve kayıt durduruldu; bağlantı düşürüldü.");
+                Log("Genel durdur: her şey durdu, oyunla bağlantı kesildi. Devam için 'Oyunu bağla'.");
+            }
             if (running == null || running.IsCancellationRequested) return;
             running.Cancel();
             Log(reason);
         }
 
+        /// <summary>Yalnızca bu sekmenin işlerini durdurur; diğer sekmelerdeki görevler/izleme çalışmaya devam eder.</summary>
+        void StopTab(string tab)
+        {
+            DevLog.Write("UI", "Sekme durdur: " + tab + " (çalışan görev sekmesi=" + (runningTab ?? "yok") + ")");
+            switch (tab)
+            {
+                case TabVip: auto.Checked = false; break;
+                case "Skill": skillPage.Stop(); break;
+            }
+            if ((tab == TabVip || tab == TabDeath) && running != null && runningTab == tab && !running.IsCancellationRequested)
+            {
+                running.Cancel();
+                Log(tab + " sekmesi durduruldu.");
+            }
+            else Log(tab + " sekmesi durduruldu (bu sekmede çalışan görev yok ya da kapatıldı).");
+        }
+
         async void Watch(object sender, EventArgs e)
         {
+            if (!connected) return;
             if (running != null) { status.Text = "Görev çalışıyor"; return; }
             if (watching) return;
             var window = Game.Find(profile.ProcessName);
@@ -388,7 +453,23 @@ namespace Nayt1
                         using (var frameBag = bagIndicator.Read(frame))
                             if (frameBag != null) opacity = Vision.BagOpacity(frameBag);
                         using (var frameDur = durabilityIndicator.Read(frame))
-                            if (frameDur != null) redness = Vision.SwordRedness(frameDur);
+                            if (frameDur != null)
+                            {
+                                double right = Vision.SwordRedness(frameDur);
+                                // Çift elli: sol el silahı da izlenir; hangisi daha kırmızıysa o belirler.
+                                double left = frameDur.Width >= Vision.DurabilityWidth ? Vision.LeftWeaponRedness(frameDur) : double.MinValue;
+                                redness = Math.Max(right, left);
+                                if (Math.Abs(right - lastRight) > 8 || Math.Abs(left - lastLeft) > 8)
+                                {
+                                    lastRight = right; lastLeft = left;
+                                    DevLog.Write("Silah", "Kırmızılık değişti: sağ el=" + right.ToString("0.0") + " sol el=" + left.ToString("0.0") + " eşik=" + profile.SwordRedness);
+                                    if (Math.Max(right, left) >= profile.SwordRedness && !dumpedDurability)
+                                    {
+                                        dumpedDurability = true;
+                                        try { frameDur.Save(Path.Combine(folder, "debug_durability.png"), System.Drawing.Imaging.ImageFormat.Png); } catch { }
+                                    }
+                                }
+                            }
                     }
                 });
                 if (running != null) return; // Task was started during monitoring
@@ -418,7 +499,7 @@ namespace Nayt1
                 if (full && auto.Checked && !handled)
                 {
                     handled = true;
-                    Start("Otomatik aktarım", g => new StoreTask(g, profile, Log).Run());
+                    Start("Otomatik aktarım", g => new StoreTask(g, profile, Log).Run(), TabVip);
                 }
             }
             catch (InvalidOperationException ex) { status.Text = ex.Message; }

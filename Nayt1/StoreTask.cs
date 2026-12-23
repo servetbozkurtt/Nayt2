@@ -27,6 +27,9 @@ namespace Nayt1
         readonly Keys inventoryKey;
         readonly bool dryRun;
         readonly List<Bitmap> wanted;
+        /// <summary>"Üstümde kalsın" eşyalar. moveOthers açıkken bunlar dışındaki her eşya taşınır.</summary>
+        readonly List<Bitmap> kept;
+        readonly bool moveOthers;
         /// <summary>Her seçili eşya için: warehouse'a girmeden yalnızca Magic Bag'e mi alınacak (kullanıcı seçti ya da ipucu depolanamaz dedi).</summary>
         readonly List<bool> wantedBagOnly;
 
@@ -61,6 +64,10 @@ namespace Nayt1
             inventoryKey = profile.InventoryKeyOrDefault();
             wanted = profile.Items.Where(i => i.Store).Select(i => Vision.FromBase64(i.Icon)).ToList();
             wantedBagOnly = profile.Items.Where(i => i.Store).Select(i => i.MagicBagOnly || i.CannotStore).ToList();
+            kept = profile.Items.Where(i => !i.Store).Select(i => Vision.FromBase64(i.Icon)).ToList();
+            // Liste boşsa (tarama yapılmadı) hiçbir eşyanın "kalsın" mı "gitsin" mi olduğu bilinmez: her şeyi taşımak tehlikeli, kapalı say.
+            moveOthers = profile.MoveOthers && profile.Items.Count > 0;
+            DevLog.Write("Depo", "Listede olmayan eşyalar: " + (moveOthers ? "otomatik taşınacak (VIP, sonra Magic Bag); kalacak eşya türü=" + kept.Count : "dokunulmayacak") + " (ayar=" + profile.MoveOthers + ", liste=" + profile.Items.Count + ")");
             foreach (var i in profile.Items.Where(i => i.Store && i.CannotStore && !i.MagicBagOnly))
                 DevLog.Write("Depo", "UYARI: '" + i.Label + "' depolanamaz (ipucu) ama 'Depola' seçili; warehouse'a gönderilmeyecek, yalnızca Magic Bag'e alınacak.");
         }
@@ -74,7 +81,7 @@ namespace Nayt1
         /// <returns>A task result.</returns>
         protected override async Task<TaskResult> RunAsync(CancellationToken cancellationToken)
         {
-            if (wanted.Count == 0)
+            if (wanted.Count == 0 && !moveOthers)
             {
                 return new TaskResult(TaskState.Completed, "Depola seçili eşya yok.");
             }
@@ -127,7 +134,7 @@ namespace Nayt1
         {
             if (Find("inventory") != null) { DevLog.Write("Depo", "OpenInventory: zaten açık, tuşa basılmadı."); return; }
             // I tuşu aç/kapa yapar: açık envanteri yanlışlıkla kapatmamak için basmadan önce bir kez daha bak.
-            game.Wait(120);
+            game.Wait(60);
             if (Find("inventory") != null) { DevLog.Write("Depo", "OpenInventory: ikinci kontrolde açık bulundu, tuşa basılmadı."); return; }
             DevLog.Write("Depo", "OpenInventory: iki kontrolde de kapalı, " + inventoryKey + " basılıyor.");
             game.Press(inventoryKey);
@@ -152,7 +159,7 @@ namespace Nayt1
             for (int attempt = 1; ; attempt++)
             {
                 game.Click(button());
-                try { WaitFor(window, false, 15); return; }
+                try { WaitFor(window, false, 25); return; }
                 catch (InvalidOperationException) when (attempt < 3)
                 {
                     DevLog.Write("Depo", window + " kapanmadı (deneme " + attempt + "/3), düğmeye tekrar tıklanıyor.");
@@ -173,7 +180,7 @@ namespace Nayt1
 
             // OpenInventory zaten pencere görünene kadar bekledi; ek bekleme yok.
             game.Park();
-            game.Wait(100); // imleç vurgusu kalksın
+            game.Wait(60); // imleç vurgusu kalksın
 
             // Tek bir ekran görüntüsü alıp tüm slotları ondan oku (performans)
             using (var frame = game.Capture())
@@ -291,12 +298,19 @@ namespace Nayt1
         public void ToWarehouse()
         {
             game.Click(Inv(Layout.Chest));
-            warehouse = WaitFor("warehouse", true).Value;
+            try { warehouse = WaitFor("warehouse", true, 20).Value; }
+            catch (InvalidOperationException)
+            {
+                // VIP key yok/süresi bitmiş: pencere hiç açılmaz. Görevi bozma, eşyalar Magic Bag'e gitsin.
+                log("VIP warehouse açılmadı (VIP key yok olabilir): Magic Bag'e geçiliyor.");
+                return;
+            }
             // Yuvaları tek tek (park + 200 ms bekleme + tam kare) okumak ~5 sn sürüyordu. İmleç bir kez park edilip tek kare alınır;
             // yuvalar aynı kareden okunur (aktarım yapılan yuva dışındakiler değişmez, sıradaki yuvalar etkilenmez).
             game.Park();
-            game.Wait(200);
+            game.Wait(120);
             Bitmap snapshot = game.Capture();
+            int failures = 0;
             foreach (var recorded in Layout.WarehouseInventorySlots)
             {
                 Point slot = Ware(recorded);
@@ -306,7 +320,13 @@ namespace Nayt1
                     if (BagOnly(icon)) { DevLog.Write("Depo", "Yalnızca Magic Bag eşyası warehouse'a gönderilmiyor: " + slot); continue; }
                     if (dryRun) { log("DENEME: VIP'e sağ tıklanacaktı " + slot); continue; }
                     game.RightClick(slot);
-                    if (!ConfirmQuantity(slot, warehouse.Scale, () => Ware(Layout.QuantityConfirm))) { log("VIP çanta almadı (dolu veya kilitli)."); break; }
+                    if (!ConfirmQuantity(slot, warehouse.Scale, () => Ware(Layout.QuantityConfirm)))
+                    {
+                        // Depolanamayan bir eşya ya da dolu çanta: üst üste 2 başarısızlıkta bırak (kalanlar Magic Bag'e gider).
+                        if (++failures >= 2) { log("VIP çanta almadı (dolu veya kilitli)."); break; }
+                        continue;
+                    }
+                    failures = 0;
                     log("VIP'e aktarıldı.");
                 }
             }
@@ -323,32 +343,41 @@ namespace Nayt1
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (CountWanted() == 0) return;
-                using (var icon = Read(Inv(Layout.MagicBags[bag]), inventory.Scale))
+                // Yuvaları tek tek (park + bekleme + yakalama) okumak yavaştı: bag takılı mı bakılır, sekmeye geçilir, tek kareden
+                // hem boş yuvalar hem taşınacak eşyalar okunur. Taşıma yalnızca kendi yuvasını değiştirir; kalan yuvalar aynı kareden geçerlidir.
+                using (var look = Snapshot(120))
+                using (var icon = Vision.Icon(look, Inv(Layout.MagicBags[bag]), inventory.Scale))
                     if (!Vision.IsColorful(icon)) { DevLog.Write("Depo", "Bag" + (bag + 1) + " takılı değil, atlandı."); continue; }
 
                 game.Click(Inv(Layout.MagicBagTabs[bag]));
-                var free = new Queue<Point>(Layout.MagicBagSlots.Select(Inv)
-                    .Where(s => { using (var i = Read(s, inventory.Scale)) return Vision.IsEmpty(i); }).ToList());
-                DevLog.Write("Depo", "Bag" + (bag + 1) + " boş yuva sayısı: " + free.Count);
+                Queue<Point> free;
+                var sources = new List<Point>();
+                using (var frame = Snapshot(150))
+                {
+                    free = new Queue<Point>(Layout.MagicBagSlots.Select(Inv)
+                        .Where(s => { using (var i = Vision.Icon(frame, s, inventory.Scale)) return Vision.IsEmpty(i); }).ToList());
+                    foreach (var recorded in Layout.InventorySlots)
+                    {
+                        Point slot = Inv(recorded);
+                        using (var icon = Vision.Icon(frame, slot, inventory.Scale))
+                            if (IsWanted(icon)) sources.Add(slot);
+                    }
+                }
+                DevLog.Write("Depo", "Bag" + (bag + 1) + " boş yuva sayısı: " + free.Count + ", taşınacak eşya: " + sources.Count);
                 if (free.Count == 0) { log("Bag" + (bag + 1) + " dolu; eşya alınamadı."); continue; }
-                foreach (var recorded in Layout.InventorySlots)
+                foreach (var slot in sources)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (free.Count == 0) { log("Bag" + (bag + 1) + " doldu."); break; }
-                    Point slot = Inv(recorded);
-                    using (var icon = Read(slot, inventory.Scale))
+                    Point target = free.Dequeue();
+                    if (dryRun) { log("DENEME: Bag" + (bag + 1) + " içine sürüklenecekti " + slot + " -> " + target); continue; }
+                    game.Drag(slot, target);
+                    if (!ConfirmQuantity(slot, inventory.Scale, null))
                     {
-                        if (!IsWanted(icon)) continue;
-                        Point target = free.Dequeue();
-                        if (dryRun) { log("DENEME: Bag" + (bag + 1) + " içine sürüklenecekti " + slot + " -> " + target); continue; }
-                        game.Drag(slot, target);
-                        if (!ConfirmQuantity(slot, inventory.Scale, null))
-                        {
-                            log("Bag" + (bag + 1) + " eşyayı almadı.");
-                            break;
-                        }
-                        log("Bag" + (bag + 1) + " içine taşındı.");
+                        log("Bag" + (bag + 1) + " eşyayı almadı.");
+                        break;
                     }
+                    log("Bag" + (bag + 1) + " içine taşındı.");
                 }
                 if (dryRun) return;
             }
@@ -356,9 +385,20 @@ namespace Nayt1
             if (left > 0) log(left + " seçili eşya çantada kaldı: Magic Bag takılı değil ya da yeri yok.");
         }
 
+        /// <summary>İmleci park edip kısa bekledikten sonra tam kare alır.</summary>
+        Bitmap Snapshot(int settleMs)
+        {
+            game.Park();
+            game.Wait(settleMs);
+            return game.Capture();
+        }
+
         bool IsWanted(Bitmap icon)
         {
-            return !Vision.IsEmpty(icon) && wanted.Any(w => Vision.SameItem(w, icon));
+            if (Vision.IsEmpty(icon)) return false;
+            if (wanted.Any(w => Vision.SameItem(w, icon))) return true;
+            // Listede hiç olmayan (taramadan sonra gelen) eşya: "kalsın" diye işaretlenmediyse taşınır.
+            return moveOthers && !kept.Any(k => Vision.SameItem(k, icon));
         }
 
         /// <summary>Seçili eşya yalnızca Magic Bag'e alınacaksa true (warehouse'a girmez).</summary>
@@ -385,7 +425,7 @@ namespace Nayt1
         int CountSlots(Func<Bitmap, bool> condition)
         {
             game.Park();
-            game.Wait(250);
+            game.Wait(120);
             using (var frame = game.Capture())
                 return Layout.InventorySlots.Count(s => { using (var i = Vision.Icon(frame, Inv(s), inventory.Scale)) return condition(i); });
         }
@@ -399,7 +439,7 @@ namespace Nayt1
         public Bitmap Read(Point slot, double scale)
         {
             game.Park();
-            game.Wait(200);
+            game.Wait(100);
             using (var frame = game.Capture()) return Vision.Icon(frame, slot, scale);
         }
 
@@ -478,7 +518,7 @@ namespace Nayt1
         /// <param name="visible">Whether to wait for the window to be visible.</param>
         /// <returns>The match when condition is met.</returns>
         /// <exception cref="InvalidOperationException">When the window state doesn't change as expected.</exception>
-        public Match? WaitFor(string window, bool visible, int tries = 30)
+        public Match? WaitFor(string window, bool visible, int tries = 50)
         {
             DevLog.Write("Depo", "WaitFor(" + window + ", görünür=" + visible + ") başladı");
             var waited = System.Diagnostics.Stopwatch.StartNew();
@@ -486,9 +526,9 @@ namespace Nayt1
             Point? previous = null;
             for (int i = 0; i < tries; i++)
             {
-                game.Wait(100);
+                game.Wait(60);
                 // Dar bölge yeter (pencere kayarken bile bölge içinde); tüm bölge taraması (~2,3 sn) yalnızca 2 sn sonra.
-                var match = Find(window, visible && i >= 20);
+                var match = Find(window, visible && i >= 33);
                 if (!visible && match == null)
                 {
                     DevLog.Write("Depo", "WaitFor(" + window + ") kapandı: deneme=" + (i + 1) + " süre=" + waited.ElapsedMilliseconds + " ms");

@@ -32,6 +32,23 @@ namespace Nayt1
         }
     }
 
+    /// <summary>Bekleme süresi dolunca otomatik basılan skill/tuş.</summary>
+    public class TimedSkill
+    {
+        public string Name { get; set; }
+        /// <summary>Skill barı sayfası ("F1".."F8" ya da boş = sayfa değiştirme).</summary>
+        public string Page { get; set; }
+        /// <summary>Basılacak rakam tuşu (0-9).</summary>
+        public string Key { get; set; }
+        /// <summary>Basıldıktan sonra bir sonrakine kadar beklenecek süre (sn).</summary>
+        public double CooldownSeconds { get; set; }
+        public bool Enabled { get; set; }
+        /// <summary>"Süre" (yalnızca bekleme süresi), "HP altında" ya da "MP altında" (pot/heal).</summary>
+        public string Trigger { get; set; }
+        /// <summary>Trigger HP/MP ise eşik yüzdesi: oran bunun altına inince basılır.</summary>
+        public int Percent { get; set; }
+    }
+
     public class Profile
     {
         public string ProcessName { get; set; }
@@ -48,11 +65,18 @@ namespace Nayt1
         public double UiScale { get; set; }
         /// <summary>Nayt1 penceresi her zaman diğer pencerelerin üstünde (oyun üstünde Alt+Tab gerekmez).</summary>
         public bool AlwaysOnTop { get; set; }
+        /// <summary>Listede "Üstümde kalsın" olmayan HER eşya (taramadan sonra gelenler dahil) çanta dolunca taşınır: önce VIP, VIP yoksa/doluysa Magic Bag.
+        /// Kapalıysa yalnızca listede Depola/Magic Bag seçilenler taşınır.</summary>
+        public bool MoveOthers { get; set; }
+        /// <summary>Zamanlı skiller (Skill sekmesi).</summary>
+        public List<TimedSkill> Skills { get; set; }
 
         public Profile()
         {
             ProcessName = "KnightOnLine";
             AlwaysOnTop = true;
+            MoveOthers = true;
+            Skills = new List<TimedSkill>();
             InventoryKey = "I";
             DryRun = true;
             BagOpacity = 0.45; // videoda: dolu 0.56-0.66, sönük faz < 0.37

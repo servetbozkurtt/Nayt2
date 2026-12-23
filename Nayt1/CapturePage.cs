@@ -44,6 +44,9 @@ namespace Nayt1
             toggle.Click += (s, e) => { if (recording) stopRequested = true; else Begin(); };
         }
 
+        /// <summary>Kayıt sürüyorsa durdurur.</summary>
+        public void Stop() { if (recording) stopRequested = true; }
+
         static string CaptureRoot()
         {
             for (var dir = new DirectoryInfo(Application.StartupPath); dir != null; dir = dir.Parent)

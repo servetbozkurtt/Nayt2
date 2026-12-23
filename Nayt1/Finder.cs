@@ -316,7 +316,7 @@ namespace Nayt1
         }
 
         public static Indicator Bag() { return new Indicator("bag", new Size(95, 80), new Point(18, 17), true, 0.65); }
-        public static Indicator Durability() { return new Indicator("figure", new Size(100, 90), new Point(40, 6), false, 0.65); }
+        public static Indicator Durability() { return new Indicator("figure", new Size(Vision.DurabilityWidth, 90), new Point(40, 6), false, 0.65); }
 
         public Bitmap Read(Bitmap frame)
         {

@@ -174,7 +174,17 @@ namespace Nayt1
 
         /// <summary>Silah göstergesindeki kılıcın, hemen çevresine göre ne kadar kırmızı olduğu.</summary>
         /// <param name="crop">Indicator.Durability().Read sonucu (100x90).</param>
-        public static double SwordRedness(Bitmap crop)
+        public static double SwordRedness(Bitmap crop) { return WeaponRedness(crop, false); }
+
+        /// <summary>Sol el silahı: figürün sağ yanında, sağ el kılıcının ayna görüntüsü (figür merkezi x=57 etrafında).
+        /// ÇİFT ELLİ silahta sol el kırılınca bu bölge kızarır. Konum aynalama varsayımıdır; gerçek kareyle doğrulanmadı.</summary>
+        public static double LeftWeaponRedness(Bitmap crop) { return WeaponRedness(crop, true); }
+
+        /// <summary>Gösterge kırpmasının genişliği: sağ el kılıcı (x 5-43) ile ayna sol el bölgesi (x 71-109) birlikte sığsın.</summary>
+        public const int DurabilityWidth = 120;
+        const int FigureMirror = 114; // x' = 114 - x
+
+        static double WeaponRedness(Bitmap crop, bool left)
         {
             double inside = 0, outside = 0;
             int ni = 0, no = 0;
@@ -185,7 +195,9 @@ namespace Nayt1
                         // maske: beyaz = kılıç, gri = çevresi
                         int m = mask.GetPixel(x, y).R;
                         if (m < 60) continue;
-                        Color c = crop.GetPixel(x, y);
+                        int cx = left ? FigureMirror - x : x;
+                        if (cx < 0 || cx >= crop.Width) continue;
+                        Color c = crop.GetPixel(cx, y);
                         double red = c.R - (c.G + c.B) / 2.0;
                         if (m > 200) { inside += red; ni++; }
                         else { outside += red; no++; }
