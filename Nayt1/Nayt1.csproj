@@ -63,6 +63,7 @@
     <Compile Include="Game.cs" />
     <Compile Include="Profile.cs" />
     <Compile Include="ResolutionContext.cs" />
+    <Compile Include="UiSpace.cs" />
     <Compile Include="Layout.cs" />
     <Compile Include="CapturePage.cs">
       <SubType>Component</SubType>

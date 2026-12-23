@@ -19,13 +19,14 @@ namespace Nayt1
 
         readonly Progress target;
         readonly double loss;
+        readonly int? knownLevel; // kullanıcının elle girdiği seviye: ekrandan okunana tercih edilir
         Point? lastPos;     // en son okunan konum (yalnızca teşhis ve doğma yüklemesi için)
 
         /// <param name="game">The game window.</param>
         /// <param name="target">Target progress.</param>
         /// <param name="loss">EXP loss per death.</param>
         /// <param name="log">Logging action.</param>
-        public DeathTask(Game game, Progress target, double loss, Action<string> log)
+        public DeathTask(Game game, Progress target, double loss, Action<string> log, int? knownLevel = null)
             : base(game, log)
         {
             Id = $"DeathTask_{Guid.NewGuid():N}";
@@ -39,6 +40,7 @@ namespace Nayt1
 
             this.target = target;
             this.loss = loss;
+            this.knownLevel = knownLevel;
         }
 
         protected override async Task<TaskResult> RunAsync(CancellationToken cancellationToken)
@@ -47,7 +49,7 @@ namespace Nayt1
             {
                 log("Death task started.");
 
-                int? screenLevel = ReadLevel();
+                int? screenLevel = knownLevel ?? ReadLevel();
                 DevLog.Write("Ölüm", "Ekrandan okunan seviye=" + (screenLevel.HasValue ? screenLevel.Value.ToString() : "OKUNAMADI (sol üst 'LvNN' yazısı eşleşmedi)"));
                 if (!screenLevel.HasValue) throw new InvalidOperationException("Ekrandan seviye okunamadı.");
                 var now = new Progress { Level = screenLevel.Value, Exp = ReadExp() };
@@ -108,7 +110,7 @@ namespace Nayt1
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 int? level = Hud.Level(frame);
-                DevLog.Write("Ölüm", "Seviye okuma: " + (level.HasValue ? level.Value.ToString() : "null") + " (" + watch.ElapsedMilliseconds + " ms, kare=" + frame.Width + "x" + frame.Height + ")");
+                DevLog.Write("Ölüm", "Seviye okuma: " + (level.HasValue ? level.Value.ToString() : "null") + " [" + Hud.LastLevelTrace + "] (" + watch.ElapsedMilliseconds + " ms, kare=" + frame.Width + "x" + frame.Height + ")");
                 return level;
             }
         }
@@ -230,7 +232,7 @@ namespace Nayt1
         void SearchWalk(int step)
         {
             var size = game.Client().Size;
-            double s = size.Height / 1080.0;
+            double s = UiSpace.Scale();
             int[] angles = { 0, 0, 25, -25, 0, 50, -50 };   // derece; 0 = ekranda yukarı, + = sağa
             double angle = angles[(step - 1) % angles.Length] * Math.PI / 180.0;
             int radius = (int)Math.Round(150 * s); // karakterden uzağa tıklamak karakteri çok uzağa götürüyor: yakın nokta
@@ -292,7 +294,7 @@ namespace Nayt1
 
         Match? DeathMessage(Bitmap frame, bool everywhere)
         {
-            var middle = new Rectangle(frame.Width / 4, frame.Height / 5, frame.Width / 2, frame.Height * 3 / 5);
+            var middle = new Rectangle(frame.Width / 4, frame.Height / 5, frame.Width / 2, frame.Height * 3 / 5); // ekranın ortası: pencere merkeze tutunur
             return FindWindow(frame, "death", DeathHint, everywhere, middle);
         }
 
@@ -302,8 +304,9 @@ namespace Nayt1
             Rectangle area = Rectangle.Empty;
             foreach (double s in scales)
             {
-                int x = frame.Width / 2 + (int)Math.Round((Message.X - ResolutionContext.BaseResolution.Width / 2) * s);
-                int y = frame.Height / 2 + (int)Math.Round((Message.Y - ResolutionContext.BaseResolution.Height / 2) * s);
+                // Pencere ekranın merkezine tutunur (çözünürlük değişince merkez kayar, boyut değişmez): merkeze göre ölçek s (arayüz ölçeği).
+                int x = frame.Width / 2 + (int)Math.Round((Message.X - 960) * s);
+                int y = frame.Height / 2 + (int)Math.Round((Message.Y - 540) * s);
                 var box = new Rectangle(x - (int)(150 * s), y - (int)(80 * s), (int)(300 * s) + 1, (int)(160 * s) + 1);
                 area = area.IsEmpty ? box : Rectangle.Union(area, box);
             }

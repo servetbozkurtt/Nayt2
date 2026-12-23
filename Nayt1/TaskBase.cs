@@ -30,7 +30,7 @@ namespace Nayt1
                 match = Finder.Window(frame, window, scales, null, hint(frame.Size, scales));
             if (match == null && everywhere)
                 match = Finder.Window(frame, window, scales, null, wide);
-            if (match != null) lastSeen[window] = match.Value.At;
+            if (match != null) { lastSeen[window] = match.Value.At; UiSpace.Detected = match.Value.Scale; }
             return match;
         }
         protected Profile profile;

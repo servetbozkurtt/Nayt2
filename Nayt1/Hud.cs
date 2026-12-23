@@ -18,33 +18,155 @@ namespace Nayt1
         /// </summary>
         public static int? Level(Bitmap frame)
         {
+            // Önce piksel olduğu gibi (oyun arayüzü çoğu çözünürlükte aynı piksel boyutunda kalır); eşleşme yoksa ve çözünürlük
+            // 1080p değilse arayüz ölçeklenmiş olabilir: yazı 1080p boyutuna getirilip yeniden denenir.
+            var area = LevelBrightness(frame, 1.0);
+            int? level = MatchLevel(area);
+            double sc = UiSpace.Scale();
+            if (!level.HasValue) DumpLevelArea(frame, null, "okunamadı: " + LastLevelTrace);
+            if (level.HasValue || Math.Abs(sc - 1) < 0.01) return level;
+            string native = LastLevelTrace;
+            level = MatchLevel(LevelBrightness(frame, sc));
+            LastLevelTrace = "ölçeksiz: " + native + " | ölçekli(" + sc.ToString("0.00") + "): " + LastLevelTrace;
+            return level;
+        }
+
+        /// <summary>
+        /// Sol üstteki 90x40 alanın parlaklık haritası (0-1). İkili (yazı/değil) yerine kademeli tutulur: oyun yazısı bazı
+        /// bilgisayarlarda yumuşatılmış/farklı kontrastla çiziliyor, ikili eşik 6 ile 5 gibi rakamları karıştırıyordu.
+        /// scale != 1 ise alan o oranda büyütülüp 90x40'a indirgenir.
+        /// </summary>
+        static float[,] LevelBrightness(Bitmap frame, double scale)
+        {
+            var area = new float[90, 40];
+            Bitmap source = frame; bool owned = false;
+            if (Math.Abs(scale - 1) >= 0.01)
+            {
+                int cw = Math.Min(frame.Width, (int)Math.Ceiling(90 * scale)), ch = Math.Min(frame.Height, (int)Math.Ceiling(40 * scale));
+                using (var crop = frame.Clone(new Rectangle(0, 0, cw, ch), System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                {
+                    source = new Bitmap(90, 40); owned = true;
+                    using (var g = Graphics.FromImage(source))
+                    {
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                        g.DrawImage(crop, new Rectangle(0, 0, 90, 40), 0, 0, (float)(90 * scale), (float)(40 * scale), GraphicsUnit.Pixel);
+                    }
+                }
+            }
+            try
+            {
+                for (int y = 0; y < 40 && y < source.Height; y++)
+                    for (int x = 0; x < 90 && x < source.Width; x++)
+                    {
+                        var c = source.GetPixel(x, y);
+                        // Yazı açık sarı/beyaz (~570+), arka plan koyu/orta (~<330): aradaki değerler kademeli.
+                        area[x, y] = Math.Max(0f, Math.Min(1f, (c.R + c.G + c.B - 330) / 240f));
+                    }
+            }
+            finally { if (owned) source.Dispose(); }
+            return area;
+        }
+
+        static int? MatchLevel(float[,] area)
+        {
             const int width = 40, height = 8, digitsStart = 12; // "Lv" 12 sütun; oyundaki 'v' 1 px farklı, karşılaştırılmaz
-            int best = 0, bestMiss = int.MaxValue, secondMiss = int.MaxValue;
-            var area = new bool[90, 40];
-            for (int y = 0; y < 40 && y < frame.Height; y++)
-                for (int x = 0; x < 90 && x < frame.Width; x++) area[x, y] = IsInk(frame.GetPixel(x, y));
+            int best = 0; double bestCost = double.MaxValue, secondCost = double.MaxValue;
 
             for (int level = 1; level <= 83; level++)
             {
-                bool[,] mask = Render("Lv" + level, width, height);
-                int end = width - 1;
-                while (end > digitsStart && !Any(mask, end, height)) end--;
-                end += 6; // rakamdan sonra addan önceki boşluk da karşılaştırılır: "Lv5", "Lv54"ün başıyla eşleşmesin
-                int miss = int.MaxValue;
-                for (int top = 10; top <= 22; top++)
-                    for (int left = 24; left <= 40; left++)
+                bool[,] mask = LevelMask(level);
+                // Tüm adaylar aynı genişlikte (2 rakamlık) karşılaştırılır: kısa aday daha az sütun karşılaştırıp ucuza çıkmasın
+                // ("Lv5", "Lv54"ün başıyla eşleşmesin). Oyuncu adı en erken 3. rakam yerinden sonra başlar.
+                const int end = 12 + 2 * 7 + 1;
+                double cost = double.MaxValue;
+                for (int top = 4; top <= 28; top++)
+                    for (int left = 16; left <= 50; left++)
                     {
-                        int count = 0;
-                        for (int y = 0; y < height && count < miss; y++)
+                        double sum = 0;
+                        for (int y = 0; y < height && sum < cost; y++)
                             for (int x = 0; x < end && x < width; x += x == 4 ? digitsStart - 4 : 1) // 'L' hizayı tutar
-                                if (area[left + x, top + y] != mask[x, y]) count++;
-                        miss = Math.Min(miss, count);
+                                sum += Math.Abs(area[left + x, top + y] - (mask[x, y] ? 1f : 0f));
+                        cost = Math.Min(cost, sum);
                     }
-                if (miss < bestMiss) { secondMiss = bestMiss; bestMiss = miss; best = level; }
-                else secondMiss = Math.Min(secondMiss, miss);
+                if (cost < bestCost) { secondCost = bestCost; bestCost = cost; best = level; }
+                else secondCost = Math.Min(secondCost, cost);
             }
-            return bestMiss <= 6 && secondMiss - bestMiss >= 3 ? best : (int?)null; // videoda: doğru 4, sonraki 11
+            LastLevelTrace = "en iyi=Lv" + best + " maliyet=" + bestCost.ToString("0.0") + " sonraki maliyet=" + secondCost.ToString("0.0");
+            // Yanlış seviye okumak okumamaktan kötü: emin değilsek null döner, kullanıcı elle girer.
+            return bestCost <= LevelMaxCost && secondCost - bestCost >= LevelMinMargin ? best : (int?)null;
         }
+
+        const double LevelMaxCost = 14, LevelMinMargin = 2;
+
+        /// <summary>Son Level() okumasının en iyi adayı ve ikinci adaya göre farkı (teşhis logu için).</summary>
+        public static string LastLevelTrace = "";
+
+        /// <summary>
+        /// 1..83 için "LvNN" yazısının maskeleri (Verdana 11 px, 1920x1080 kayıtla üretilip koda gömüldü). Çalışma anında sistemin
+        /// Verdana çizimine bağlı kalınmaz: başka bilgisayarda yazı tipi/çizim farkı 51/61 gibi karışıklık yaratabilir.
+        /// Her seviye 40 sütun; sütun başına 1 bayt (bit y = satır y).
+        /// </summary>
+        const string LevelMasksBase64 = "/4CAgIAADDDAMAwAAIKC/4CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHaJiYl2AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAA6RkVE+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAABCgYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAADAoJCL/IAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAABPiYmJcQAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAAB8iomJcAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAAABwTENAwAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAAB2iYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAAAOkZFRPgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAABCgYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGADAoJCL/IAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAABPiYmJcQAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAAB8iomJcAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAAABwTENAwAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAAB2iYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAAAOkZFRPgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AABCgYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2ADAoJCL/IAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AABPiYmJcQAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AAB8iomJcAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AAABwTENAwAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AAB2iYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AAAOkZFRPgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAABCgYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gADAoJCL/IAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAABPiYmJcQAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAAB8iomJcAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAAABwTENAwAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAAB2iYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAAAOkZFRPgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAABCgYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxADAoJCL/IAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAABPiYmJcQAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAAB8iomJcAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAAABwTENAwAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAAB2iYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAAAOkZFRPgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAABCgYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwADAoJCL/IAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAABPiYmJcQAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAAB8iomJcAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAAABwTENAwAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAAB2iYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAAAOkZFRPgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAABCgYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DADAoJCL/IAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAABPiYmJcQAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAAB8iomJcAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAAABwTENAwAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAAB2iYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAAAOkZFRPgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHaJiYl2AAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHaJiYl2AACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHaJiYl2AADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHaJiYl2AABCgYmJdgAAAAAAAAAAAAAAAAAAAA==";
+        static bool[][,] levelMasks;
+
+        static bool[,] LevelMask(int level)
+        {
+            if (levelMasks == null)
+            {
+                var parts = LevelMasksBase64.Split(',');
+                var all = new bool[parts.Length][,];
+                for (int l = 0; l < parts.Length; l++)
+                {
+                    byte[] bytes = Convert.FromBase64String(parts[l]);
+                    var m = new bool[40, 8];
+                    for (int x = 0; x < 40; x++) for (int y = 0; y < 8; y++) m[x, y] = (bytes[x] & (1 << y)) != 0;
+                    // Oyunun '6'sı sistem Verdana çiziminden 2 piksel farklı (başka bilgisayarın karesinden ölçüldü): 51/61 karışıyordu.
+                    int lv = l + 1;
+                    if (lv >= 10 && lv / 10 == 6) ApplyGameSix(m, 13);
+                    if (lv % 10 == 6 && lv >= 10) ApplyGameSix(m, 19);
+                    all[l] = m;
+                }
+                levelMasks = all;
+            }
+            return levelMasks[level - 1];
+        }
+
+        /// <summary>Oyunun '6' rakamı (5x8): .###. / #.... / #.... / ####. / #...# / #...# / #...# / .###. ; box = rakamın sol sütunu.</summary>
+        static void ApplyGameSix(bool[,] m, int box)
+        {
+            string[] rows = { ".###.", "#....", "#....", "####.", "#...#", "#...#", "#...#", ".###." };
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 5; x++) m[box + x, y] = rows[y][x] == '#';
+        }
+
+        static bool levelDumped;
+
+        /// <summary>Seviye okunamadığında sol üst bölgeyi büyütüp exe'nin yanına kaydeder: geliştirici başka bilgisayardaki sorunu karede görebilsin.</summary>
+        static void DumpLevelArea(Bitmap frame, object area, string why)
+        {
+            if (levelDumped) return;
+            levelDumped = true;
+            try
+            {
+                int w = Math.Min(frame.Width, 160), h = Math.Min(frame.Height, 60);
+                using (var crop = frame.Clone(new Rectangle(0, 0, w, h), System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                using (var big = new Bitmap(w * 5, h * 5))
+                {
+                    using (var g = Graphics.FromImage(big))
+                    {
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                        g.DrawImage(crop, new Rectangle(0, 0, w * 5, h * 5), 0, 0, w, h, GraphicsUnit.Pixel);
+                    }
+                    string path = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "debug_level.png");
+                    big.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                    DevLog.Write("Seviye", "Sol üst bölge kaydedildi (" + why + "): " + path + " kare=" + frame.Size + " arayüz ölçeği=" + UiSpace.Scale());
+                }
+            }
+            catch (Exception ex) { DevLog.Write("Seviye", "Sol üst bölge kaydedilemedi: " + ex.Message); }
+        }
+
 
         static bool Any(bool[,] mask, int column, int height)
         {
@@ -112,9 +234,8 @@ namespace Nayt1
         public static Point? Position(Bitmap frame)
         {
             BuildDigitTemplates();
-            double s = Math.Max(1.0, frame.Height / 1080.0);
-            var band = new Rectangle((int)(52 * s), (int)(75 * s), (int)(125 * s), (int)(16 * s));
-            band.Intersect(new Rectangle(Point.Empty, frame.Size));
+            double s = UiSpace.Scale();
+            var band = UiSpace.TopLeft(frame.Size, new Rectangle(52, 75, 125, 16)); // sol üste tutunur
             var glyphs = Glyphs(frame, band);
             if (glyphs.Count < 6) { LastPositionTrace = "konum yazısı bulunamadı (karakter=" + glyphs.Count + ", bölge=" + band + ")"; return null; }
             // Etiket ("Karus") ile sayı arasındaki boşluk en büyüğü (~7 px); virgülden sonraki boşluk daha dar (~3 px).
@@ -151,13 +272,9 @@ namespace Nayt1
 
         public static double? Exp(Bitmap frame)
         {
-            // Ölçek ResolutionContext'ten değil karenin kendi boyutundan (görev başka çözünürlükte açılmış olabilir).
-            double heightScale = frame.Height / (double)ResolutionContext.BaseResolution.Height;
-            var bottom = new Rectangle(
-                0,
-                frame.Height - (int)(60 * heightScale),
-                frame.Width / 2,
-                (int)(60 * heightScale));
+            // EXP yazısı sol alta tutunur: alttan 60 px (arayüz ölçeğiyle), yatayda sol yarı.
+            var bottom = UiSpace.BottomLeft(frame.Size, new Rectangle(0, 1020, 960, 60));
+            bottom.Width = Math.Max(bottom.Width, frame.Width / 2);
             string text = ReadAfter(frame, "exp", bottom);
             double exp;
             // Biçim her zaman iki ondalıklı; eksik okunan rakam sayıyı değiştirmesin.
@@ -205,9 +322,8 @@ namespace Nayt1
         /// </summary>
         public static double? TargetHealth(Bitmap frame)
         {
-            double s = frame.Height / 1080.0;
-            var area = new Rectangle((int)(830 * s), (int)(28 * s), (int)(240 * s), (int)(36 * s));
-            area.Intersect(new Rectangle(Point.Empty, frame.Size));
+            double s = UiSpace.Scale();
+            var area = UiSpace.TopCenter(frame.Size, new Rectangle(830, 28, 240, 36)); // üst ortaya tutunur
             if (area.Width < 10) return null;
             var px = Vision.Pixels(frame, area);
             int best = 0;
@@ -243,9 +359,10 @@ namespace Nayt1
         static bool TargetBanner(Bitmap frame, string name)
         {
             LastBannerWidth = 0;
-            double sc = frame.Height / 1080.0;
+            double sc = UiSpace.Scale();
             if (TargetHealth(frame) == null) return false; // can çubuğu yok: hedef seçili değil
-            int x0 = (int)(780 * sc), x1 = Math.Min(frame.Width, (int)(1140 * sc)), y0 = (int)(8 * sc), y1 = (int)(28 * sc);
+            var strip = UiSpace.TopCenter(frame.Size, new Rectangle(780, 8, 360, 20));
+            int x0 = strip.X, x1 = strip.Right, y0 = strip.Y, y1 = strip.Bottom;
             var pixels = Vision.Pixels(frame);
             int stride = frame.Width * 3, min = int.MaxValue, max = -1;
             for (int x = x0; x < x1; x++)
@@ -261,7 +378,7 @@ namespace Nayt1
             if (max < 0) return false;
             double width = (max - min + 1) / sc;
             LastBannerWidth = width;
-            double center = (min + max) / 2.0 / sc;
+            double center = ((min + max) / 2.0 - frame.Width / 2.0) / sc + 960; // 1920 kayıt koordinatında
             if (Math.Abs(center - 952) > 40) return false;
 
             double expected;

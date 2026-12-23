@@ -59,6 +59,8 @@ namespace Nayt1
             hammerKey.SelectedIndexChanged += (s, e) => { profile.HammerKey = (string)hammerKey.SelectedItem; Save(); };
             currentLevel.ValueChanged += (s, e) =>
             {
+                // Kullanıcı elle girdiyse (ekrandan okunan değer atanırken değil) bu değer geçerlidir; ekrandan okuma onu ezmez.
+                if (!settingLevel) { levelFromUser = true; DevLog.Write("UI", "Seviye elle girildi: " + currentLevel.Value + " (ekrandan okunan değer bunu değiştirmeyecek)"); }
                 startDeath.Enabled = false;
                 // Ölerek seviye atlanamaz: hedef seviye şu anki seviyeyi aşamaz.
                 targetLevel.Maximum = currentLevel.Value;
@@ -181,21 +183,34 @@ namespace Nayt1
 
         double Loss { get { return new[] { 5, 2.5, 1 }[premium.SelectedIndex]; } }
 
+        bool settingLevel, levelFromUser;
+
+        /// <summary>Seviyeyi programatik atar (kullanıcı girişi sayılmaz).</summary>
+        void SetLevel(int level)
+        {
+            settingLevel = true;
+            try { currentLevel.Value = level; } finally { settingLevel = false; }
+        }
+
         void Calculate(object sender, EventArgs e)
         {
             var target = Target;
             int level = (int)currentLevel.Value;
+            bool userLevel = levelFromUser;
             double loss = Loss;
             Start("Hesaplama", game =>
             {
-                var task = NewDeathTask(game, target, loss);
-                var now = new Progress { Level = task.ReadLevel() ?? level, Exp = task.ReadExp() };
+                var task = NewDeathTask(game, target, loss, userLevel ? level : (int?)null);
+                int? read = task.ReadLevel();
+                if (userLevel && read.HasValue && read.Value != level)
+                    DevLog.Write("UI", "Ekrandan okunan seviye (" + read.Value + ") ile elle girilen (" + level + ") farklı; elle girilen kullanılıyor.");
+                var now = new Progress { Level = userLevel ? level : read ?? level, Exp = task.ReadExp() };
                 int deaths = Progress.Deaths(now, target, loss);
                 if (target.Level > now.Level || target.Total >= now.Total)
                 {
                     BeginInvoke((Action)(() =>
                     {
-                        currentLevel.Value = now.Level;
+                        SetLevel(now.Level);
                         deathPlan.Text = "Şu an " + now + "; hedef " + target + " bundan yüksek ya da aynı: ölerek yükselinemez, hesap yapılmadı.";
                         startDeath.Enabled = false;
                         Log(deathPlan.Text);
@@ -205,7 +220,7 @@ namespace Nayt1
                 }
                 BeginInvoke((Action)(() =>
                 {
-                    currentLevel.Value = now.Level;
+                    SetLevel(now.Level);
                     deathPlan.Text = "Şu an " + now + " → hedef " + target + ": " + deaths + " ölüm (hedefin altına inmez)" + (deaths == 0 ? "; bir ölüm bile hedefin altına düşürür." : "");
                     startDeath.Enabled = deaths > 0;
                     Log(deathPlan.Text);
@@ -214,21 +229,22 @@ namespace Nayt1
             });
         }
 
-        DeathTask NewDeathTask(Game game, Progress target, double loss)
+        DeathTask NewDeathTask(Game game, Progress target, double loss, int? knownLevel = null)
         {
-            return new DeathTask(game, target, loss, Log);
+            return new DeathTask(game, target, loss, Log, knownLevel);
         }
 
         void StartDeath(object sender, EventArgs e)
         {
             var target = Target;
             double loss = Loss;
+            int? knownLevel = levelFromUser ? (int)currentLevel.Value : (int?)null;
             var answer = MessageBox.Show(this,
                 deathPlan.Text + "\n\nKaybedilen EXP geri alınamaz.\nGenie ve otomatik pot kapalı, doğma noktası Raon Camp olmalı.\n\nBaşlansın mı?",
                 "Ölüm döngüsü", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.OK) return;
             startDeath.Enabled = false;
-            Start("Ölüm döngüsü", game => NewDeathTask(game, target, loss).Run());
+            Start("Ölüm döngüsü", game => NewDeathTask(game, target, loss, knownLevel).Run());
         }
 
         void ShowItems()
@@ -283,7 +299,8 @@ namespace Nayt1
                 if (level == null) { Log("Oyundan seviye okunamadı; seviyeyi elle girin."); return; }
                 BeginInvoke((Action)(() =>
                 {
-                    currentLevel.Value = level.Value;
+                    if (levelFromUser) { DevLog.Write("Ölüm", "Ekrandan okunan seviye=" + level.Value + ", ama seviye elle girilmiş: değiştirilmedi."); return; }
+                    SetLevel(level.Value);
                     targetLevel.Value = level.Value;
                     DevLog.Write("Ölüm", "Bağlanınca okunan seviye=" + level.Value + ": şu anki ve hedef seviye buna ayarlandı.");
                     Log("Oyundaki seviye: " + level.Value + " (şu anki ve hedef seviye buna ayarlandı).");
