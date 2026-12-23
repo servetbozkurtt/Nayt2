@@ -127,5 +127,12 @@ Check 'Champion, Burning sanılmaz' (-not [Nayt1.Hud]::IsTargeted($champion, 'Bu
 Check 'hedef yokken eşleşme yok' (-not [Nayt1.Hud]::IsTargeted((Load "$PSScriptRoot\fixtures\death\walking.png"), 'Burning Skeleton'))
 Check 'başka canavar kabul edilmez' (-not [Nayt1.Hud]::IsTargeted($inv, 'Burning Skeleton'))
 
+# Ağırlık okuma (envanter ekranı: 689.0/2435.0)
+$wc = 0.0; $wk = 0.0
+$wm = Find $inv 'inventory'
+$wok = [Nayt1.Weight]::TryRead($inv, $wm, [ref]$wc, [ref]$wk)
+Check ("ağırlık okunur: 689.0/2435.0 ($([Nayt1.Weight]::LastTrace))") ($wok -and $wc -eq 689.0 -and $wk -eq 2435.0)
+Check 'envanter kapalı karede ağırlık okunmaz' (-not [Nayt1.Weight]::TryRead($burning, $wm, [ref]$wc, [ref]$wk))
+
 "başarısız: $script:failed"
 exit $script:failed

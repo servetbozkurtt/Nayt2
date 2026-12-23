@@ -13,6 +13,8 @@ namespace Nayt1
         public bool MagicBagOnly { get; set; }
         /// <summary>Tarama ipucundan okundu: "Cannot be traded, sold or stored". Bilgi amaçlı; bu eşya warehouse'a giremez.</summary>
         public bool CannotStore { get; set; }
+        /// <summary>Ağırlık kapasiteye yaklaşınca çöpe atılacak eşya (taşınmaz, VIP/Magic Bag'e girmez).</summary>
+        public bool Trash { get; set; }
     }
 
     /// <summary>"Ne olsun" açılır listesinin seçenekleri ve Item ile dönüşümü. Metinler yalnızca burada tanımlı.</summary>
@@ -21,14 +23,16 @@ namespace Nayt1
         public const string Keep = "Üstümde kalsın";
         public const string Warehouse = "Depola";
         public const string BagOnly = "Sadece Magic Bag'e al";
-        public static readonly string[] All = { Keep, Warehouse, BagOnly };
+        public const string Trash = "Ağırlık dolunca çöpe at";
+        public static readonly string[] All = { Keep, Warehouse, BagOnly, Trash };
 
-        public static string Of(Item item) { return !item.Store ? Keep : item.MagicBagOnly ? BagOnly : Warehouse; }
+        public static string Of(Item item) { return item.Trash && !item.Store ? Trash : !item.Store ? Keep : item.MagicBagOnly ? BagOnly : Warehouse; }
 
         public static void Apply(Item item, string choice)
         {
             item.Store = choice == Warehouse || choice == BagOnly;
             item.MagicBagOnly = choice == BagOnly;
+            item.Trash = choice == Trash;
         }
     }
 
@@ -68,21 +72,27 @@ namespace Nayt1
         /// <summary>Listede "Üstümde kalsın" olmayan HER eşya (taramadan sonra gelenler dahil) çanta dolunca taşınır: önce VIP, VIP yoksa/doluysa Magic Bag.
         /// Kapalıysa yalnızca listede Depola/Magic Bag seçilenler taşınır.</summary>
         public bool MoveOthers { get; set; }
+        /// <summary>Kapasite ile mevcut ağırlık farkı bu değere ya da altına inince "çöpe at" eşyaları atılır.</summary>
+        public double TrashFreeWeight { get; set; }
+        /// <summary>Ağırlık dolunca "çöpe at" eşyaları kendiliğinden at: envanter belli aralıkla açılıp ağırlığa bakılır.</summary>
+        public bool AutoTrash { get; set; }
         /// <summary>Zamanlı skiller (Skill sekmesi).</summary>
         public List<TimedSkill> Skills { get; set; }
 
         public Profile()
         {
             ProcessName = "KnightOnLine";
-            AlwaysOnTop = true;
-            MoveOthers = true;
+            AlwaysOnTop = false;
+            MoveOthers = false;
+            TrashFreeWeight = 25.0;
+            AutoTrash = false;
             Skills = new List<TimedSkill>();
             InventoryKey = "I";
-            DryRun = true;
+            DryRun = false;
             BagOpacity = 0.45; // videoda: dolu 0.56-0.66, sönük faz < 0.37
             BagSeconds = 4;
             Items = new List<Item>();
-            Hammer = true;
+            Hammer = false;
             HammerKey = "7";
             HammerPage = "F1";
             SwordRedness = 40; // videoda: kırık 72-73, yanıp sönme dolu evresi 73-94, gri evre < 0

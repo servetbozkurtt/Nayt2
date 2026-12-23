@@ -26,10 +26,15 @@ namespace Nayt1
     {
         readonly Keys inventoryKey;
         readonly bool dryRun;
+        /// <summary>Yalnızca ağırlık kontrolü + çöpe atma (VIP/Magic Bag aktarımı yok). Envanter kapalıysa açılır, işi bitince kapatılır.</summary>
+        public bool WeightOnly;
         readonly List<Bitmap> wanted;
         /// <summary>"Üstümde kalsın" eşyalar. moveOthers açıkken bunlar dışındaki her eşya taşınır.</summary>
         readonly List<Bitmap> kept;
         readonly bool moveOthers;
+        /// <summary>"Ağırlık dolunca çöpe at" eşyalar ve tetik eşiği (kapasite - mevcut ağırlık bu değere inince atılır).</summary>
+        readonly List<Bitmap> trash;
+        readonly double trashFree;
         /// <summary>Her seçili eşya için: warehouse'a girmeden yalnızca Magic Bag'e mi alınacak (kullanıcı seçti ya da ipucu depolanamaz dedi).</summary>
         readonly List<bool> wantedBagOnly;
 
@@ -65,6 +70,8 @@ namespace Nayt1
             wanted = profile.Items.Where(i => i.Store).Select(i => Vision.FromBase64(i.Icon)).ToList();
             wantedBagOnly = profile.Items.Where(i => i.Store).Select(i => i.MagicBagOnly || i.CannotStore).ToList();
             kept = profile.Items.Where(i => !i.Store).Select(i => Vision.FromBase64(i.Icon)).ToList();
+            trash = profile.Items.Where(i => i.Trash && !i.Store).Select(i => Vision.FromBase64(i.Icon)).ToList();
+            trashFree = profile.TrashFreeWeight > 0 ? profile.TrashFreeWeight : 25.0;
             // Liste boşsa (tarama yapılmadı) hiçbir eşyanın "kalsın" mı "gitsin" mi olduğu bilinmez: her şeyi taşımak tehlikeli, kapalı say.
             moveOthers = profile.MoveOthers && profile.Items.Count > 0;
             DevLog.Write("Depo", "Listede olmayan eşyalar: " + (moveOthers ? "otomatik taşınacak (VIP, sonra Magic Bag); kalacak eşya türü=" + kept.Count : "dokunulmayacak") + " (ayar=" + profile.MoveOthers + ", liste=" + profile.Items.Count + ")");
@@ -81,7 +88,7 @@ namespace Nayt1
         /// <returns>A task result.</returns>
         protected override async Task<TaskResult> RunAsync(CancellationToken cancellationToken)
         {
-            if (wanted.Count == 0 && !moveOthers)
+            if ((wanted.Count == 0 && !moveOthers && trash.Count == 0) || (WeightOnly && trash.Count == 0))
             {
                 return new TaskResult(TaskState.Completed, "Depola seçili eşya yok.");
             }
@@ -95,7 +102,20 @@ namespace Nayt1
                 // Check cancellation
                 cancellationToken.ThrowIfCancellationRequested();
 
+                bool wasOpen = WeightOnly && Find("inventory") != null;
                 OpenInventory();
+                // Ağırlık kontrolü VIP/Magic Bag aktarımından bağımsızdır: key olmasa da, taşınacak eşya olmasa da çalışır.
+                TrashHeavy();
+                if (WeightOnly)
+                {
+                    if (!wasOpen) CloseInventory();
+                    return new TaskResult(TaskState.Completed, "Ağırlık kontrolü bitti.");
+                }
+                if (wanted.Count == 0 && !moveOthers)
+                {
+                    CloseInventory();
+                    return new TaskResult(TaskState.Completed, "Ağırlık kontrolü bitti.");
+                }
                 if (CountWanted() == 0)
                 {
                     log("Çantada depolanacak seçili eşya yok.");
@@ -391,6 +411,154 @@ namespace Nayt1
             game.Park();
             game.Wait(settleMs);
             return game.Capture();
+        }
+
+        bool IsTrash(Bitmap icon) { return !Vision.IsEmpty(icon) && trash.Any(t => Vision.SameItem(t, icon)); }
+
+        /// <summary>
+        /// Ağırlık kapasiteye yaklaştıysa (kapasite - mevcut &lt;= trashFree) "çöpe at" eşyalarını oyundaki gibi atar:
+        /// eşyayı oyun alanına sürükler, çıkan "destroy" onayını Enter ile verir. Ağırlık yeterince düşünce ya da atılacak eşya kalmayınca durur.
+        /// Ağırlık okunamazsa hiçbir şey atılmaz.
+        /// </summary>
+        void TrashHeavy()
+        {
+            if (trash.Count == 0) return;
+            for (int round = 1; round <= 30; round++)
+            {
+                double current, capacity;
+                if (!ReadWeightStable(out current, out capacity)) { log("Ağırlık okunamadı (" + Weight.LastTrace + "): çöpe atma yapılmadı."); return; }
+                double free = capacity - current;
+                DevLog.Write("Ağırlık", "Ağırlık " + current.ToString("0.0") + "/" + capacity.ToString("0.0") + " boş=" + free.ToString("0.0") + " eşik=" + trashFree.ToString("0.0") + " tur=" + round);
+                if (free > trashFree) { if (round == 1) log("Ağırlık yeterli: " + current.ToString("0.0") + "/" + capacity.ToString("0.0") + " (boş " + free.ToString("0.0") + " > " + trashFree.ToString("0.0") + "), çöpe atılmayacak."); return; }
+
+                Point? slot = null;
+                using (var frame = Snapshot(100))
+                    foreach (var recorded in Layout.InventorySlots)
+                    {
+                        Point p = Inv(recorded);
+                        using (var icon = Vision.Icon(frame, p, inventory.Scale))
+                            if (IsTrash(icon)) { slot = p; break; }
+                    }
+                if (slot == null) { log("Ağırlık dolu (boş " + free.ToString("0.0") + ") ama çöpe atılacak eşya çantada kalmadı."); return; }
+                if (dryRun) { log("DENEME: ağırlık " + current.ToString("0.0") + "/" + capacity.ToString("0.0") + " (boş " + free.ToString("0.0") + "): " + slot.Value + " çöpe atılacaktı."); return; }
+                if (!DestroyItem(slot.Value)) return;
+                log("Çöpe atıldı (ağırlık " + current.ToString("0.0") + " idi, boş " + free.ToString("0.0") + ").");
+            }
+        }
+
+        /// <summary>Üst üste iki aynı okuma gelene kadar bekler (envanter açılırken kayan yazıdan yanlış sayı okumamak için).</summary>
+        bool ReadWeightStable(out double current, out double capacity)
+        {
+            current = capacity = 0;
+            double lastCurrent = -1, lastCapacity = -1;
+            for (int i = 0; i < 8; i++)
+            {
+                double c, k;
+                bool ok;
+                using (var frame = Snapshot(i == 0 ? 100 : 80)) ok = Weight.TryRead(frame, inventory, out c, out k);
+                if (ok && c == lastCurrent && k == lastCapacity) { current = c; capacity = k; return true; }
+                if (ok) { lastCurrent = c; lastCapacity = k; } else { lastCurrent = lastCapacity = -1; }
+            }
+            try
+            {
+                using (var frame = game.Capture())
+                {
+                    int s = (int)Math.Round(inventory.Scale);
+                    var area = new Rectangle(inventory.At.X - 100, inventory.At.Y + 230, 260, 80);
+                    area.Intersect(new Rectangle(Point.Empty, frame.Size));
+                    using (var crop = frame.Clone(area, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                        crop.Save(System.IO.Path.Combine(Application.StartupPath, "debug_weight.png"), System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+            catch (Exception ex) { DevLog.Write("Ağırlık", "debug_weight.png yazılamadı: " + ex.Message); }
+            return false;
+        }
+
+        /// <summary>
+        /// Eşyayı oyun alanına sürükleyip yok eder. "Would you like to destroy this item?" penceresinin açıldığı ekranın büyük ölçüde
+        /// değişmesinden anlaşılır; onay Enter ile verilir. Eşya yuvadan çıkmazsa Esc ile pencere kapatılır ve false döner.
+        /// </summary>
+        bool DestroyItem(Point slot)
+        {
+            Bitmap before = Snapshot(100);
+            Point drop;
+            using (before)
+            {
+                // Sol-orta: oyun alanı (envanter sağda, minimap sol üstte, sohbet sol altta).
+                drop = new Point((int)(before.Width * 0.2), (int)(before.Height * 0.55));
+                game.Drag(slot, drop);
+                bool dialog = false;
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                while (watch.ElapsedMilliseconds < 1500 && !dialog)
+                {
+                    game.Wait(120);
+                    using (var now = game.Capture()) dialog = ChangedPixels(before, now, slot) > 2500;
+                }
+                DevLog.Write("Ağırlık", "Çöp sürüklemesi: " + slot + " -> " + drop + ", onay penceresi görüldü=" + dialog + " (" + watch.ElapsedMilliseconds + " ms)");
+                if (!dialog) { SaveDebug("debug_destroy.png"); log("Çöp onay penceresi görülmedi: işlem iptal (debug_destroy.png)."); return false; }
+            }
+            // Enter bu pencerede eşyayı yok etmiyor (gerçek denemede pencere kapandı, eşya yerinde kaldı): Confirm'e tıklanır.
+            Point confirm = FindDestroyConfirm();
+            DevLog.Write("Ağırlık", "Confirm tıklanıyor: " + confirm);
+            game.Click(confirm, 150);
+            if (Left(slot, inventory.Scale, 400)) return true;
+            DevLog.Write("Ağırlık", "Confirm sonrası eşya yuvada kaldı.");
+            SaveDebug("debug_destroy.png");
+            game.Press(Keys.Escape);
+            log("Çöp onayı verilemedi: işlem iptal (debug_destroy.png).");
+            return false;
+        }
+
+        /// <summary>
+        /// Confirm düğmesi: envanter başlığına göre kayıtlı konum. Çevresinde Confirm yazısının limon-yeşil rengi aranır;
+        /// düğme biraz kaymışsa en yakın yazı kümesine düzeltilir. Bulunamazsa kayıtlı konum kullanılır.
+        /// </summary>
+        Point FindDestroyConfirm()
+        {
+            Point expected = Inv(Layout.DestroyConfirm);
+            using (var frame = game.Capture())
+            {
+                int rx = (int)Math.Round(45 * inventory.Scale), ry = (int)Math.Round(30 * inventory.Scale);
+                var area = new Rectangle(expected.X - rx, expected.Y - ry, rx * 2, ry * 2);
+                area.Intersect(new Rectangle(Point.Empty, frame.Size));
+                if (area.Width < 10 || area.Height < 10) return expected;
+                var px = Vision.Pixels(frame, area);
+                long sx = 0, sy = 0; int n = 0;
+                for (int y = 0; y < area.Height; y++)
+                    for (int x = 0; x < area.Width; x++)
+                    {
+                        int i = (y * area.Width + x) * 3;
+                        int b = px[i], g = px[i + 1], r = px[i + 2];
+                        if (g > 140 && g > r + 10 && b < 110) { sx += x; sy += y; n++; }
+                    }
+                // Aralıkta yalnızca Confirm yazısı var (Cancel ~110 px sağda, ±45 aralığın dışında): ağırlık merkezi düğmenin ortası.
+                if (n < 8) { DevLog.Write("Ağırlık", "Confirm yazısı beklenen yerde görülmedi (renkli piksel=" + n + "): kayıtlı konum kullanılıyor."); return expected; }
+                var found = new Point(area.X + (int)(sx / n), area.Y + (int)(sy / n));
+                DevLog.Write("Ağırlık", "Confirm yazısı bulundu: beklenen=" + expected + " bulunan=" + found + " (piksel=" + n + ")");
+                return found;
+            }
+        }
+
+        /// <summary>İki kare arasında belirgin değişen piksel sayısı (örnekleme 2'de 1; yuva çevresi sayılmaz).</summary>
+        static int ChangedPixels(Bitmap a, Bitmap b, Point ignoreAround)
+        {
+            if (a.Size != b.Size) return 0;
+            var pa = Vision.Pixels(a); var pb = Vision.Pixels(b);
+            int n = 0, w = a.Width;
+            for (int y = 0; y < a.Height; y += 2)
+                for (int x = 0; x < w; x += 2)
+                {
+                    if (Math.Abs(x - ignoreAround.X) < 40 && Math.Abs(y - ignoreAround.Y) < 40) continue;
+                    int i = (y * w + x) * 3;
+                    if (Math.Abs(pa[i] - pb[i]) + Math.Abs(pa[i + 1] - pb[i + 1]) + Math.Abs(pa[i + 2] - pb[i + 2]) > 90) n++;
+                }
+            return n * 4;
+        }
+
+        void SaveDebug(string name)
+        {
+            try { using (var f = game.Capture()) f.Save(System.IO.Path.Combine(Application.StartupPath, name), System.Drawing.Imaging.ImageFormat.Png); }
+            catch (Exception ex) { DevLog.Write("Ağırlık", name + " yazılamadı: " + ex.Message); }
         }
 
         bool IsWanted(Bitmap icon)

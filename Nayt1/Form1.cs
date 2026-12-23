@@ -24,6 +24,10 @@ namespace Nayt1
         readonly Indicator bagIndicator = Indicator.Bag();
         readonly Indicator durabilityIndicator = Indicator.Durability();
         bool watching, hammered, dumpedDurability;
+        /// <summary>Ağırlık kontrolü aralığı: envanter her seferinde açılıp kapandığı için sık olmasın.</summary>
+        const int WeightCheckSeconds = 120;
+        DateTime nextWeightCheck = DateTime.UtcNow.AddSeconds(10);
+        CheckBox autoTrash;
         double lastRight = -999, lastLeft = -999;
 
         CancellationTokenSource running;
@@ -78,6 +82,9 @@ namespace Nayt1
             };
             moveOthers.CheckedChanged += (s, e) => { profile.MoveOthers = moveOthers.Checked; Save(); DevLog.Write("UI", "Listede olmayan eşyalar taşınsın: " + moveOthers.Checked); };
             vipButtons.Controls.Add(moveOthers);
+            autoTrash = new CheckBox { Text = "Ağırlık dolunca otomatik çöpe at (her " + (WeightCheckSeconds / 60.0).ToString("0.##") + " dk envanter açılıp bakılır)", AutoSize = true, Checked = profile.AutoTrash };
+            autoTrash.CheckedChanged += (s, e) => { profile.AutoTrash = autoTrash.Checked; Save(); DevLog.Write("UI", "Otomatik ağırlık/çöp kontrolü: " + autoTrash.Checked); };
+            vipButtons.Controls.Add(autoTrash);
             WireGrid();
             ShowItems();
 
@@ -105,18 +112,6 @@ namespace Nayt1
             calculate.Click += Calculate;
             startDeath.Click += StartDeath;
             connect.Click += Connect;
-            test.Click += (s, e) =>
-            {
-                // Çalışan görev varsa düğme durdurur; yoksa envanter tuşunu gönderir (Start: oyun bulma, öne getirme, hata yakalama ortak).
-                if (running != null) { Stop("Durduruldu."); return; }
-                Keys key = profile.InventoryKeyOrDefault();
-                Start("Tuş denemesi", game =>
-                {
-                    game.Press(key);
-                    game.Wait(500); // envanterin açılması için
-                    Log("Test tuşu gönderildi (" + key + "). Oyunda inventory açılması bekleniyor.");
-                }, TabVip);
-            };
             scan.Click += (s, e) =>
             {
                 if (running != null) { Log("Başka bir görev çalışıyor."); return; }
@@ -364,7 +359,7 @@ namespace Nayt1
         /// </summary>
         /// <param name="name">Task name.</param>
         /// <param name="work">The work to execute.</param>
-        async void Start(string name, Action<Game> work, string tab = null)
+        async void Start(string name, Action<Game> work, string tab = null, bool quiet = false)
         {
             if (running != null) { Log("Başka bir görev çalışıyor."); return; }
             if (!connected) { Log("Bağlantı kesik (Durdur'a basıldı): önce 'Oyunu bağla'."); return; }
@@ -375,11 +370,11 @@ namespace Nayt1
             runningTab = tab;
             try
             {
-                Log(name + " başladı.");
+                if (!quiet) Log(name + " başladı.");
                 if (!Game.BringToFront(window)) throw new InvalidOperationException("Oyun öne getirilemedi.");
                 await Task.Delay(Game.FocusDelayMs, source.Token);
                 await Task.Run(() => work(new Game(window, source.Token)), source.Token);
-                Log(name + " bitti.");
+                if (!quiet) Log(name + " bitti.");
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { DevLog.Error("Görev:" + name, ex); Log(name + " durdu: " + ex.Message + " (ayrıntı: nayt1.debug.log)"); }
@@ -397,6 +392,7 @@ namespace Nayt1
             {
                 // Genel durdur: oyunla her türlü etkileşimi keser (görev, otomatik aktarım, hammer, skill/pot, kayıt) ve bağlantıyı düşürür.
                 auto.Checked = hammer.Checked = false;
+                autoTrash.Checked = false;
                 skillPage.Stop();
                 capturePage.Stop();
                 connected = false;
@@ -415,7 +411,7 @@ namespace Nayt1
             DevLog.Write("UI", "Sekme durdur: " + tab + " (çalışan görev sekmesi=" + (runningTab ?? "yok") + ")");
             switch (tab)
             {
-                case TabVip: auto.Checked = false; break;
+                case TabVip: auto.Checked = false; autoTrash.Checked = false; break;
                 case "Skill": skillPage.Stop(); break;
             }
             if ((tab == TabVip || tab == TabDeath) && running != null && runningTab == tab && !running.IsCancellationRequested)
@@ -501,6 +497,12 @@ namespace Nayt1
                     handled = true;
                     Start("Otomatik aktarım", g => new StoreTask(g, profile, Log).Run(), TabVip);
                 }
+                else if (autoTrash.Checked && DateTime.UtcNow >= nextWeightCheck && profile.Items.Any(i => i.Trash && !i.Store))
+                {
+                    // Ağırlık yazısı yalnızca envanter açıkken okunabilir: aralıklı açıp bakılır (açıksa kapatılmaz).
+                    nextWeightCheck = DateTime.UtcNow.AddSeconds(WeightCheckSeconds);
+                    Start("Ağırlık kontrolü", g => new StoreTask(g, profile, Log) { WeightOnly = true }.Run(), TabVip, true);
+                }
             }
             catch (InvalidOperationException ex) { status.Text = ex.Message; }
             catch (System.ComponentModel.Win32Exception ex) { status.Text = ex.Message; }
@@ -509,29 +511,30 @@ namespace Nayt1
             finally { watching = false; }
         }
 
+        /// <summary>Simge durumundaki/gizli pencereyi eski konumuna getirir ve öne alır.</summary>
+        void RestoreWindow()
+        {
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; // RestoreBounds ile eski yerine döner
+            Activate();
+        }
+
         private void InitializeTray()
         {
             trayMenu = new ContextMenuStrip();
-            trayMenu.Items.Add("Göster", null, (s, e) =>
-            {
-                Show();
-                WindowState = FormWindowState.Normal;
-            });
+            trayMenu.Items.Add("Göster", null, (s, e) => RestoreWindow());
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add("Çıkış", null, (s, e) => Application.Exit());
 
             trayIcon = new NotifyIcon
             {
-                Icon = this.Icon,
+                Icon = this.Icon ?? System.Drawing.SystemIcons.Application,
                 Visible = false,
                 ContextMenuStrip = trayMenu,
                 Text = "Nayt1 - Çalışıyor"
             };
-            trayIcon.DoubleClick += (s, e) =>
-            {
-                Show();
-                WindowState = FormWindowState.Normal;
-            };
+            trayIcon.DoubleClick += (s, e) => RestoreWindow();
+            trayIcon.Visible = true;
         }
 
         private void BtnExportProfile_Click(object sender, EventArgs e)
@@ -639,11 +642,9 @@ namespace Nayt1
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (WindowState == FormWindowState.Minimized)
-            {
-                Hide();
-                trayIcon.Visible = true;
-            }
+            // Eskiden simge durumunda pencere gizlenip yalnızca tepsiye alınıyordu; tepsi simgesi görünmeyince uygulamaya dönülemiyordu.
+            // Artık normal simge durumuna iner (görev çubuğunda kalır, eski yerine geri açılır); izleme, skill ve görevler simgedeyken de çalışır.
+            // Tepsi simgesi hep görünür ve çift tıklamayla pencereyi geri getirir.
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)

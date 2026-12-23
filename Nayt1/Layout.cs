@@ -18,6 +18,8 @@ namespace Nayt1
         public static readonly Point CloseInventory = new Point(1885, 101);
         public static readonly Point CloseWarehouse = new Point(1896, 35);
         /// <summary>Yığın taşırken çıkan "Please enter the quantity" kutusunun Confirm düğmesi (warehouse başlığına göre kayıtlı; kayıt 165111).</summary>
+        /// <summary>"Would you like to destroy this item?" penceresinin Confirm düğmesi (envanter başlığına göre; 1920x1200 kaydı: dialog envanterin üstüne biner).</summary>
+        public static readonly Point DestroyConfirm = new Point(1647, 397);
         public static readonly Point QuantityConfirm = new Point(1484, 293);
 
         public static Point[] InventorySlots { get { return Grid(1576, 441, 49.1, 49.2, 7, 4); } }

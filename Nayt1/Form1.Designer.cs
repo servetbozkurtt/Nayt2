@@ -19,7 +19,6 @@
         {
             this.buttons = new System.Windows.Forms.FlowLayoutPanel();
             this.connect = new System.Windows.Forms.Button();
-            this.test = new System.Windows.Forms.Button();
             this.stop = new System.Windows.Forms.Button();
             this.status = new System.Windows.Forms.Label();
             this.tabs = new System.Windows.Forms.TabControl();
@@ -60,7 +59,6 @@
             // 
             this.buttons.AutoSize = true;
             this.buttons.Controls.Add(this.connect);
-            this.buttons.Controls.Add(this.test);
             this.buttons.Controls.Add(this.stop);
             this.buttons.Controls.Add(this.hammer);
             this.buttons.Controls.Add(this.hammerPage);
@@ -73,12 +71,6 @@
             this.connect.AutoSize = true;
             this.connect.Name = "connect";
             this.connect.Text = "Oyunu bağla";
-            // 
-            // test
-            // 
-            this.test.AutoSize = true;
-            this.test.Name = "test";
-            this.test.Text = "Tuş denemesi";
             // 
             // stop
             // 
@@ -337,7 +329,6 @@
 
         private System.Windows.Forms.FlowLayoutPanel buttons;
         private System.Windows.Forms.Button connect;
-        private System.Windows.Forms.Button test;
         private System.Windows.Forms.Button stop;
         private System.Windows.Forms.Label status;
         private System.Windows.Forms.TabControl tabs;
