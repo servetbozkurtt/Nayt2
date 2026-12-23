@@ -274,9 +274,11 @@ namespace Nayt1
         /// <summary>Bağlanınca oyundan seviyeyi okur; şu anki ve hedef seviyeyi aynı değere ayarlar (ölerek seviye çıkılamaz).</summary>
         void ReadCurrentLevel()
         {
+            // Loss/Target kontrollerden okunur: arka plan iş parçacığında değil, burada (arayüz iş parçacığında) alınmalı.
+            var levelTarget = Target; double levelLoss = Loss;
             Start("Seviye okuma", game =>
             {
-                var task = NewDeathTask(game, Target, Loss);
+                var task = NewDeathTask(game, levelTarget, levelLoss);
                 int? level = task.ReadLevel();
                 if (level == null) { Log("Oyundan seviye okunamadı; seviyeyi elle girin."); return; }
                 BeginInvoke((Action)(() =>

@@ -159,7 +159,7 @@ namespace Nayt1
             Point? prevPos = null; double? prevHp = null;
             while (true)
             {
-                game.Wait(400);
+                game.Wait(300);
                 if (watch.Elapsed.TotalSeconds > WatchdogSeconds)
                     throw new InvalidOperationException(WatchdogSeconds + " sn içinde ölünmedi (takılma emniyeti). Hedef=" + current + ", son konum=" + (lastPos.HasValue ? lastPos.Value.ToString() : "?"));
                 using (var frame = game.Capture())
@@ -171,11 +171,11 @@ namespace Nayt1
                     bool fighting = hp.HasValue && prevHp.HasValue && Math.Abs(hp.Value - prevHp.Value) >= 0.01;
                     prevPos = pos; prevHp = hp;
                     if (moved || fighting) idle = 0;
-                    else if (++idle >= 5 && hp.HasValue)
+                    else if (++idle >= 4 && hp.HasValue)
                     {
                         idle = 0;
                         game.Press(Keys.R);
-                        DevLog.Write("Ölüm", "Hareket/hasar yok (≈2 sn): R yeniden basıldı (yeni doğan koruması olabilir). Konum=" + (pos.HasValue ? pos.Value.ToString() : "?") + " hedef canı=" + hp.Value.ToString("0.00"));
+                        DevLog.Write("Ölüm", "Hareket/hasar yok (≈1,5 sn): R yeniden basıldı (yeni doğan koruması olabilir). Konum=" + (pos.HasValue ? pos.Value.ToString() : "?") + " hedef canı=" + hp.Value.ToString("0.00"));
                     }
                     if (polls % 3 != 0) continue;
                     // İki ardışık "seçili değil" = hedef öldü/kayboldu.

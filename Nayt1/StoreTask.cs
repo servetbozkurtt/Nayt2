@@ -292,10 +292,15 @@ namespace Nayt1
         {
             game.Click(Inv(Layout.Chest));
             warehouse = WaitFor("warehouse", true).Value;
+            // Yuvaları tek tek (park + 200 ms bekleme + tam kare) okumak ~5 sn sürüyordu. İmleç bir kez park edilip tek kare alınır;
+            // yuvalar aynı kareden okunur (aktarım yapılan yuva dışındakiler değişmez, sıradaki yuvalar etkilenmez).
+            game.Park();
+            game.Wait(200);
+            Bitmap snapshot = game.Capture();
             foreach (var recorded in Layout.WarehouseInventorySlots)
             {
                 Point slot = Ware(recorded);
-                using (var icon = Read(slot, warehouse.Scale))
+                using (var icon = Vision.Icon(snapshot, slot, warehouse.Scale))
                 {
                     if (!IsWanted(icon)) continue;
                     if (BagOnly(icon)) { DevLog.Write("Depo", "Yalnızca Magic Bag eşyası warehouse'a gönderilmiyor: " + slot); continue; }
@@ -305,6 +310,7 @@ namespace Nayt1
                     log("VIP'e aktarıldı.");
                 }
             }
+            snapshot.Dispose();
             ClickToClose("warehouse", () => Ware(Layout.CloseWarehouse));
         }
 
