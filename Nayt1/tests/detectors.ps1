@@ -173,8 +173,8 @@ Check 'konum okunur, bitişik rakamlar (953,402)' ([Nayt1.Hud]::Position((Load "
 Check 'Genie çalışıyor (kare simge)' ([Nayt1.GeniePanel]::new($null).Read($inv) -eq 'Running')
 Check 'Genie durmuş (üçgen simge)' ([Nayt1.GeniePanel]::new($null).Read((Load "$PSScriptRoot\fixtures\death\walking.png")) -eq 'Stopped')
 $dm = [Nayt1.Match]::new(); $dm.Scale = 1; $dm.At = [System.Drawing.Point]::new(112, 33)
-Check 'çöp onay penceresi görülür' ($null -ne [Nayt1.StoreTask]::DestroyConfirm((Load "$PSScriptRoot\fixtures\destroy-dialog.png"), $dm))
-Check 'pencere yokken Confirm görülmez' ($null -eq [Nayt1.StoreTask]::DestroyConfirm((Load "$PSScriptRoot\fixtures\destroy-none.png"), $dm))
+Check 'çöp onay penceresi görülür' ($null -ne [Nayt1.TrashDisposer]::DestroyConfirm((Load "$PSScriptRoot\fixtures\destroy-dialog.png"), $dm))
+Check 'pencere yokken Confirm görülmez' ($null -eq [Nayt1.TrashDisposer]::DestroyConfirm((Load "$PSScriptRoot\fixtures\destroy-none.png"), $dm))
 
 # Town düğmesi ve VIP deposunun boş yuvaları
 $tb = [Nayt1.Town]::Button($inv)
@@ -182,7 +182,7 @@ Check "Town düğmesi bulunur ($tb)" ($null -ne $tb -and [Math]::Abs($tb.X - 166
 $wh = Load "$PSScriptRoot\fixtures\warehouse.png"
 $whm = Find $wh 'warehouse'
 $slots = [System.Drawing.Point[]]([Nayt1.Layout]::WarehouseSlots | ForEach-Object { [Nayt1.Layout]::Map($_, [Nayt1.Layout]::WarehouseTitle, $whm) })
-$emptyVip = [Nayt1.StoreTask]::CountEmpty($wh, $slots, $whm.Scale)
+$emptyVip = [Nayt1.StorageScreen]::CountEmpty($wh, $slots, $whm.Scale)
 Check "VIP deposunda 48 yuvanın 44ü boş ($emptyVip)" ($emptyVip -eq 44)
 
 # Seviye: 56 bir ara 55 okunuyordu ('6' şablonu yanlıştı)
@@ -197,8 +197,8 @@ Check 'başka sekmede Attack durumu okunmaz' ($null -eq [Nayt1.GenieAttack]::Mod
 
 # Magic Bag paneli: envanter başlığı kırpmada (145,14)
 $bw = [Nayt1.Match]::new(); $bw.Scale = 1; $bw.At = [System.Drawing.Point]::new(145, 14)
-Check 'Magic Bag paneli açık görülür' ([Nayt1.StoreTask]::BagPanelOpen((Load "$PSScriptRoot\fixtures\bagpanel-open.png"), $bw) -eq $true)
-$closed = [Nayt1.StoreTask]::BagPanelOpen((Load "$PSScriptRoot\fixtures\bagpanel-closed.png"), $bw)
+Check 'Magic Bag paneli açık görülür' ([Nayt1.StorageScreen]::BagPanelOpen((Load "$PSScriptRoot\fixtures\bagpanel-open.png"), $bw) -eq $true)
+$closed = [Nayt1.StorageScreen]::BagPanelOpen((Load "$PSScriptRoot\fixtures\bagpanel-closed.png"), $bw)
 Check 'Magic Bag paneli kapalı görülür' ($null -ne $closed -and $closed -eq $false)
 
 # Sohbet yazma satırı: açıkken tuşlar oyuna gitmez

@@ -52,48 +52,91 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="TaskBase.cs" />
-    <Compile Include="TaskState.cs" />
-    <Compile Include="TaskResult.cs" />
-    <Compile Include="Progress.cs" />
-    <Compile Include="Form1.cs">
+    <Compile Include="Program.cs" />
+    <Compile Include="Death\DeathTask.cs" />
+    <Compile Include="Death\Progress.cs" />
+    <Compile Include="Diagnostics\DevLog.cs" />
+    <Compile Include="Genie\GenieAttack.cs" />
+    <Compile Include="Genie\GenieCycle.cs" />
+    <Compile Include="Genie\GeniePanel.cs" />
+    <Compile Include="Genie\GenieState.cs" />
+    <Compile Include="Input\Chat.cs" />
+    <Compile Include="Input\Game.cs" />
+    <Compile Include="Input\SkillBar.cs" />
+    <Compile Include="Movement\Obstacles.cs" />
+    <Compile Include="Movement\StuckDetector.cs" />
+    <Compile Include="Movement\Town.cs" />
+    <Compile Include="Movement\Walker.cs" />
+    <Compile Include="Screen\Digits.cs" />
+    <Compile Include="Screen\Finder.cs" />
+    <Compile Include="Screen\FullBagDetector.cs" />
+    <Compile Include="Screen\Hud.cs" />
+    <Compile Include="Screen\Indicator.cs" />
+    <Compile Include="Screen\Layout.cs" />
+    <Compile Include="Screen\Match.cs" />
+    <Compile Include="Screen\ResolutionContext.cs" />
+    <Compile Include="Screen\UiSpace.cs" />
+    <Compile Include="Screen\Vision.cs" />
+    <Compile Include="Screen\WindowFinder.cs" />
+    <Compile Include="Settings\Item.cs" />
+    <Compile Include="Settings\ItemChoice.cs" />
+    <Compile Include="Settings\Profile.cs" />
+    <Compile Include="Settings\TimedSkill.cs" />
+    <Compile Include="Storage\FullnessCheck.cs" />
+    <Compile Include="Storage\InventoryScanner.cs" />
+    <Compile Include="Storage\ItemRules.cs" />
+    <Compile Include="Storage\MagicBagTransfer.cs" />
+    <Compile Include="Storage\QuantityBox.cs" />
+    <Compile Include="Storage\ScannedItem.cs" />
+    <Compile Include="Storage\StorageScreen.cs" />
+    <Compile Include="Storage\StoreTask.cs" />
+    <Compile Include="Storage\TrashDisposer.cs" />
+    <Compile Include="Storage\WarehouseTransfer.cs" />
+    <Compile Include="Storage\Weight.cs" />
+    <Compile Include="Tasks\TaskBase.cs" />
+    <Compile Include="Tasks\TaskResult.cs" />
+    <Compile Include="Tasks\TaskState.cs" />
+    <Compile Include="UI\CapturePage.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="UI\FlatTabs.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="UI\Form1.cs">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Include="Form1.Designer.cs">
+    <Compile Include="UI\Form1.Death.cs">
       <DependentUpon>Form1.cs</DependentUpon>
     </Compile>
-    <Compile Include="Form1.Layout.cs">
+    <Compile Include="UI\Form1.Designer.cs">
       <DependentUpon>Form1.cs</DependentUpon>
     </Compile>
-    <Compile Include="Theme.cs">
+    <Compile Include="UI\Form1.Items.cs">
+      <DependentUpon>Form1.cs</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Form1.Layout.cs">
+      <DependentUpon>Form1.cs</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Form1.Log.cs">
+      <DependentUpon>Form1.cs</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Form1.Monitor.cs">
+      <DependentUpon>Form1.cs</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Form1.Options.cs">
+      <DependentUpon>Form1.cs</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Form1.ProfileFiles.cs">
+      <DependentUpon>Form1.cs</DependentUpon>
+    </Compile>
+    <Compile Include="UI\Form1.Tasks.cs">
+      <DependentUpon>Form1.cs</DependentUpon>
+    </Compile>
+    <Compile Include="UI\SkillPage.cs">
       <SubType>Component</SubType>
     </Compile>
-    <Compile Include="Program.cs" />
-    <Compile Include="Game.cs" />
-    <Compile Include="Profile.cs" />
-    <Compile Include="ResolutionContext.cs" />
-    <Compile Include="UiSpace.cs" />
-    <Compile Include="Layout.cs" />
-    <Compile Include="CapturePage.cs">
-      <SubType>Component</SubType>
-    </Compile>
-    <Compile Include="DevLog.cs" />
-    <Compile Include="Weight.cs" />
-    <Compile Include="Genie.cs" />
-    <Compile Include="Digits.cs" />
-    <Compile Include="Walker.cs" />
-    <Compile Include="Obstacles.cs" />
-    <Compile Include="Chat.cs" />
-    <Compile Include="Quantity.cs" />
-    <Compile Include="Town.cs" />
-    <Compile Include="SkillPage.cs">
-      <SubType>Component</SubType>
-    </Compile>
-    <Compile Include="StoreTask.cs" />
-    <Compile Include="Vision.cs" />
-    <Compile Include="Finder.cs" />
-    <Compile Include="Hud.cs" />
-    <Compile Include="DeathTask.cs" />
+    <Compile Include="UI\Theme.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
     <EmbeddedResource Include="Templates\genie.png" />
     <EmbeddedResource Include="Templates\target_burning.png" />
     <EmbeddedResource Include="Templates\target_champion.png" />
@@ -111,10 +154,20 @@
     <EmbeddedResource Include="Templates\sword.png" />
     <EmbeddedResource Include="Templates\inventory.png" />
     <EmbeddedResource Include="Templates\warehouse.png" />
-    <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="App.config" />
+    <None Include="Death\CLAUDE.md" />
+    <None Include="Diagnostics\CLAUDE.md" />
+    <None Include="Genie\CLAUDE.md" />
+    <None Include="Input\CLAUDE.md" />
+    <None Include="Movement\CLAUDE.md" />
+    <None Include="Screen\CLAUDE.md" />
+    <None Include="Settings\CLAUDE.md" />
+    <None Include="Storage\CLAUDE.md" />
+    <None Include="Tasks\CLAUDE.md" />
+    <None Include="Templates\CLAUDE.md" />
+    <None Include="UI\CLAUDE.md" />
     <EmbeddedResource Include="app.ico" />
     <None Include="icon\ARGA_clan_logo_32x32.svg" />
   </ItemGroup>
