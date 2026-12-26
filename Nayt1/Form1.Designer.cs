@@ -17,29 +17,23 @@
 
         private void InitializeComponent()
         {
-            this.buttons = new System.Windows.Forms.FlowLayoutPanel();
             this.connect = new System.Windows.Forms.Button();
             this.stop = new System.Windows.Forms.Button();
             this.status = new System.Windows.Forms.Label();
-            this.tabs = new System.Windows.Forms.TabControl();
+            this.tabs = new Nayt1.FlatTabs();
             this.vipPage = new System.Windows.Forms.TabPage();
             this.grid = new System.Windows.Forms.DataGridView();
             this.iconColumn = new System.Windows.Forms.DataGridViewImageColumn();
             this.labelColumn = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.choiceColumn = new System.Windows.Forms.DataGridViewComboBoxColumn();
-            this.vipButtons = new System.Windows.Forms.FlowLayoutPanel();
             this.scan = new System.Windows.Forms.Button();
             this.transfer = new System.Windows.Forms.Button();
             this.auto = new System.Windows.Forms.CheckBox();
             this.dryRun = new System.Windows.Forms.CheckBox();
             this.logList = new System.Windows.Forms.ListBox();
             this.deathPage = new System.Windows.Forms.TabPage();
-            this.deathPanel = new System.Windows.Forms.FlowLayoutPanel();
-            this.currentLabel = new System.Windows.Forms.Label();
             this.currentLevel = new System.Windows.Forms.NumericUpDown();
-            this.levelLabel = new System.Windows.Forms.Label();
             this.targetLevel = new System.Windows.Forms.NumericUpDown();
-            this.expLabel = new System.Windows.Forms.Label();
             this.targetExp = new System.Windows.Forms.NumericUpDown();
             this.premium = new System.Windows.Forms.ComboBox();
             this.calculate = new System.Windows.Forms.Button();
@@ -48,23 +42,12 @@
             this.hammer = new System.Windows.Forms.CheckBox();
             this.hammerKey = new System.Windows.Forms.ComboBox();
             this.hammerPage = new System.Windows.Forms.ComboBox();
-            this.buttons.SuspendLayout();
             this.tabs.SuspendLayout();
             this.vipPage.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.grid)).BeginInit();
-            this.vipButtons.SuspendLayout();
             this.SuspendLayout();
             // 
-            // buttons
             // 
-            this.buttons.AutoSize = true;
-            this.buttons.Controls.Add(this.connect);
-            this.buttons.Controls.Add(this.stop);
-            this.buttons.Controls.Add(this.hammer);
-            this.buttons.Controls.Add(this.hammerPage);
-            this.buttons.Controls.Add(this.hammerKey);
-            this.buttons.Dock = System.Windows.Forms.DockStyle.Top;
-            this.buttons.Name = "buttons";
             // 
             // connect
             // 
@@ -76,21 +59,19 @@
             // 
             this.stop.AutoSize = true;
             this.stop.Name = "stop";
-            this.stop.Text = "Durdur (Ctrl+Shift+Q)";
+            this.stop.Text = "Her şeyi durdur (Ctrl+Shift+Q)";
             //
             // hammer
             //
             this.hammer.AutoSize = true;
-            this.hammer.Margin = new System.Windows.Forms.Padding(12, 6, 3, 3);
             this.hammer.Name = "hammer";
-            this.hammer.Text = "Silah kırılınca hammer:";
+            this.hammer.Text = "Sağ ya da sol el silahı kırılınca hammer:";
             //
             // hammerPage
             // 
             this.hammerPage.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.hammerPage.Items.AddRange(new object[] {
             "-", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8"});
-            this.hammerPage.Margin = new System.Windows.Forms.Padding(0, 4, 3, 3);
             this.hammerPage.Name = "hammerPage";
             this.hammerPage.Size = new System.Drawing.Size(48, 21);
             // 
@@ -99,7 +80,6 @@
             this.hammerKey.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.hammerKey.Items.AddRange(new object[] {
             "1", "2", "3", "4", "5", "6", "7", "8", "9", "0"});
-            this.hammerKey.Margin = new System.Windows.Forms.Padding(0, 4, 3, 3);
             this.hammerKey.Name = "hammerKey";
             this.hammerKey.Size = new System.Drawing.Size(45, 21);
             //
@@ -119,41 +99,19 @@
             // 
             // vipPage
             // 
-            this.vipPage.Controls.Add(this.grid);
-            this.vipPage.Controls.Add(this.vipButtons);
             this.vipPage.Name = "vipPage";
             this.vipPage.Text = "VIP KEY";
             this.vipPage.UseVisualStyleBackColor = true;
             //
             // deathPage
             //
-            this.deathPage.Controls.Add(this.deathPanel);
             this.deathPage.Name = "deathPage";
-            this.deathPage.Text = "ÖLÜM";
+            this.deathPage.Text = "Ölüm";
             this.deathPage.UseVisualStyleBackColor = true;
             //
-            // deathPanel
             //
-            this.deathPanel.Controls.Add(this.currentLabel);
-            this.deathPanel.Controls.Add(this.currentLevel);
-            this.deathPanel.Controls.Add(this.levelLabel);
-            this.deathPanel.Controls.Add(this.targetLevel);
-            this.deathPanel.Controls.Add(this.expLabel);
-            this.deathPanel.Controls.Add(this.targetExp);
-            this.deathPanel.Controls.Add(this.premium);
-            this.deathPanel.Controls.Add(this.calculate);
-            this.deathPanel.Controls.Add(this.startDeath);
-            this.deathPanel.Controls.Add(this.deathPlan);
-            this.deathPanel.Dock = System.Windows.Forms.DockStyle.Fill;
-            this.deathPanel.Name = "deathPanel";
-            this.deathPanel.Padding = new System.Windows.Forms.Padding(8);
             // 
-            // currentLabel
             // 
-            this.currentLabel.AutoSize = true;
-            this.currentLabel.Margin = new System.Windows.Forms.Padding(3, 6, 3, 0);
-            this.currentLabel.Name = "currentLabel";
-            this.currentLabel.Text = "Şu anki seviye:";
             // 
             // currentLevel
             // 
@@ -162,14 +120,8 @@
             this.currentLevel.Name = "currentLevel";
             this.currentLevel.Size = new System.Drawing.Size(55, 20);
             this.currentLevel.Value = new decimal(new int[] { 1, 0, 0, 0 });
-            this.deathPanel.SetFlowBreak(this.currentLevel, true);
             // 
-            // levelLabel
             //
-            this.levelLabel.AutoSize = true;
-            this.levelLabel.Margin = new System.Windows.Forms.Padding(3, 6, 3, 0);
-            this.levelLabel.Name = "levelLabel";
-            this.levelLabel.Text = "Hedef seviye:";
             //
             // targetLevel
             //
@@ -179,12 +131,7 @@
             this.targetLevel.Size = new System.Drawing.Size(55, 20);
             this.targetLevel.Value = new decimal(new int[] { 83, 0, 0, 0 });
             //
-            // expLabel
             //
-            this.expLabel.AutoSize = true;
-            this.expLabel.Margin = new System.Windows.Forms.Padding(12, 6, 3, 0);
-            this.expLabel.Name = "expLabel";
-            this.expLabel.Text = "EXP %:";
             //
             // targetExp
             //
@@ -192,7 +139,6 @@
             this.targetExp.Maximum = new decimal(new int[] { 9999, 0, 0, 131072 });
             this.targetExp.Name = "targetExp";
             this.targetExp.Size = new System.Drawing.Size(65, 20);
-            this.deathPanel.SetFlowBreak(this.targetExp, true);
             //
             // premium
             //
@@ -216,12 +162,10 @@
             this.startDeath.Enabled = false;
             this.startDeath.Name = "startDeath";
             this.startDeath.Text = "Ölmeye başla";
-            this.deathPanel.SetFlowBreak(this.startDeath, true);
             //
             // deathPlan
             //
             this.deathPlan.AutoSize = true;
-            this.deathPlan.Margin = new System.Windows.Forms.Padding(3, 12, 3, 0);
             this.deathPlan.Name = "deathPlan";
             this.deathPlan.Text = "Önce hedefi girip Hesapla'ya basın.";
             //
@@ -258,18 +202,10 @@
             this.choiceColumn.HeaderText = "Ne olsun";
             this.choiceColumn.Items.AddRange(new object[] {
             "Üstümde kalsın",
-            "Depola"});
+            "VIP'e Aktar"});
             this.choiceColumn.Name = "choiceColumn";
             // 
-            // vipButtons
             // 
-            this.vipButtons.AutoSize = true;
-            this.vipButtons.Controls.Add(this.scan);
-            this.vipButtons.Controls.Add(this.transfer);
-            this.vipButtons.Controls.Add(this.auto);
-            this.vipButtons.Controls.Add(this.dryRun);
-            this.vipButtons.Dock = System.Windows.Forms.DockStyle.Top;
-            this.vipButtons.Name = "vipButtons";
             // 
             // scan
             // 
@@ -303,23 +239,16 @@
             // 
             // Form1
             // 
-            this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
+            this.Font = new System.Drawing.Font("Segoe UI", 9F);
+            this.AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(640, 620);
-            this.Controls.Add(this.tabs);
-            this.Controls.Add(this.status);
-            this.Controls.Add(this.buttons);
-            this.Controls.Add(this.logList);
+            this.ClientSize = new System.Drawing.Size(720, 780);
             this.Name = "Form1";
             this.Text = "Nayt1";
-            this.buttons.ResumeLayout(false);
-            this.buttons.PerformLayout();
             this.tabs.ResumeLayout(false);
             this.vipPage.ResumeLayout(false);
             this.vipPage.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)(this.grid)).EndInit();
-            this.vipButtons.ResumeLayout(false);
-            this.vipButtons.PerformLayout();
             this.ResumeLayout(false);
             this.PerformLayout();
 
@@ -327,29 +256,23 @@
 
         #endregion
 
-        private System.Windows.Forms.FlowLayoutPanel buttons;
         private System.Windows.Forms.Button connect;
         private System.Windows.Forms.Button stop;
         private System.Windows.Forms.Label status;
-        private System.Windows.Forms.TabControl tabs;
+        private Nayt1.FlatTabs tabs;
         private System.Windows.Forms.TabPage vipPage;
         private System.Windows.Forms.DataGridView grid;
         private System.Windows.Forms.DataGridViewImageColumn iconColumn;
         private System.Windows.Forms.DataGridViewTextBoxColumn labelColumn;
         private System.Windows.Forms.DataGridViewComboBoxColumn choiceColumn;
-        private System.Windows.Forms.FlowLayoutPanel vipButtons;
         private System.Windows.Forms.Button scan;
         private System.Windows.Forms.Button transfer;
         private System.Windows.Forms.CheckBox auto;
         private System.Windows.Forms.CheckBox dryRun;
         private System.Windows.Forms.ListBox logList;
         private System.Windows.Forms.TabPage deathPage;
-        private System.Windows.Forms.FlowLayoutPanel deathPanel;
-        private System.Windows.Forms.Label currentLabel;
         private System.Windows.Forms.NumericUpDown currentLevel;
-        private System.Windows.Forms.Label levelLabel;
         private System.Windows.Forms.NumericUpDown targetLevel;
-        private System.Windows.Forms.Label expLabel;
         private System.Windows.Forms.NumericUpDown targetExp;
         private System.Windows.Forms.ComboBox premium;
         private System.Windows.Forms.Button calculate;

@@ -11,8 +11,8 @@ namespace Nayt1
         public bool Store { get; set; }
         /// <summary>Store=true iken: warehouse'a hiç girme, yalnızca Magic Bag'e al (kullanıcı seçer).</summary>
         public bool MagicBagOnly { get; set; }
-        /// <summary>Tarama ipucundan okundu: "Cannot be traded, sold or stored". Bilgi amaçlı; bu eşya warehouse'a giremez.</summary>
-        public bool CannotStore { get; set; }
+        /// <summary>VIP'e aktarılırken üstte kalacak adet (yığınlar için). 0 = hepsi gider.</summary>
+        public int KeepCount { get; set; }
         /// <summary>Ağırlık kapasiteye yaklaşınca çöpe atılacak eşya (taşınmaz, VIP/Magic Bag'e girmez).</summary>
         public bool Trash { get; set; }
     }
@@ -21,9 +21,9 @@ namespace Nayt1
     public static class ItemChoice
     {
         public const string Keep = "Üstümde kalsın";
-        public const string Warehouse = "Depola";
+        public const string Warehouse = "VIP'e Aktar";
         public const string BagOnly = "Sadece Magic Bag'e al";
-        public const string Trash = "Ağırlık dolunca çöpe at";
+        public const string Trash = "Çöpe at";
         public static readonly string[] All = { Keep, Warehouse, BagOnly, Trash };
 
         public static string Of(Item item) { return item.Trash && !item.Store ? Trash : !item.Store ? Keep : item.MagicBagOnly ? BagOnly : Warehouse; }
@@ -64,18 +64,35 @@ namespace Nayt1
         public bool Hammer { get; set; }
         public string HammerKey { get; set; }
         public string HammerPage { get; set; }
-        public double SwordRedness { get; set; }
         /// <summary>Arayüz ölçeği (1920x1080 kaydına göre). 0 = otomatik: 1, ekran/1920 ve ekran/1080 denenir. Otomatik bulamazsa elle girilir.</summary>
         public double UiScale { get; set; }
         /// <summary>Nayt1 penceresi her zaman diğer pencerelerin üstünde (oyun üstünde Alt+Tab gerekmez).</summary>
         public bool AlwaysOnTop { get; set; }
         /// <summary>Listede "Üstümde kalsın" olmayan HER eşya (taramadan sonra gelenler dahil) çanta dolunca taşınır: önce VIP, VIP yoksa/doluysa Magic Bag.
-        /// Kapalıysa yalnızca listede Depola/Magic Bag seçilenler taşınır.</summary>
+        /// Kapalıysa yalnızca listede VIP'e Aktar/Magic Bag seçilenler taşınır.</summary>
         public bool MoveOthers { get; set; }
         /// <summary>Kapasite ile mevcut ağırlık farkı bu değere ya da altına inince "çöpe at" eşyaları atılır.</summary>
         public double TrashFreeWeight { get; set; }
         /// <summary>Ağırlık dolunca "çöpe at" eşyaları kendiliğinden at: envanter belli aralıkla açılıp ağırlığa bakılır.</summary>
         public bool AutoTrash { get; set; }
+        /// <summary>Aktarımdan sonra çanta, VIP ve Magic Bag'lerin hepsi doluysa Town at.</summary>
+        public bool TownWhenFull { get; set; }
+        /// <summary>Aktarım süresince Genie'nin Attack modunu kapat.</summary>
+        public bool GenieControl { get; set; }
+        /// <summary>Aktarımdan önce yürünecek nokta (haritadaki x, y). 0 = yürümeden, bulunulan yerde aktar.</summary>
+        public int GenieX { get; set; }
+        public int GenieY { get; set; }
+        /// <summary>Genie çalışırken karakter bir yere takılırsa kurtar.</summary>
+        public bool UnstuckGenie { get; set; }
+        /// <summary>Konum ve EXP bu kadar saniye değişmezse takılmış sayılır.</summary>
+        public int UnstuckSeconds { get; set; }
+        /// <summary>Ölüm döngüsünde her doğuştan sonra koşulup canavar aranacak nokta. 0 = belirlenmemiş.</summary>
+        public int DeathX { get; set; }
+        public int DeathY { get; set; }
+        /// <summary>Ölüm döngüsünde yürürken sıkışınca Gate skilli kullan (doğma noktasına ışınlar), sonra oradan yürü.</summary>
+        public bool DeathGate { get; set; }
+        public string GatePage { get; set; }
+        public string GateKey { get; set; }
         /// <summary>Zamanlı skiller (Skill sekmesi).</summary>
         public List<TimedSkill> Skills { get; set; }
 
@@ -86,6 +103,11 @@ namespace Nayt1
             MoveOthers = false;
             TrashFreeWeight = 25.0;
             AutoTrash = false;
+            UnstuckGenie = false;
+            UnstuckSeconds = 30;
+            DeathGate = false;
+            GatePage = "F2";
+            GateKey = "0";
             Skills = new List<TimedSkill>();
             InventoryKey = "I";
             DryRun = false;
@@ -95,7 +117,6 @@ namespace Nayt1
             Hammer = false;
             HammerKey = "7";
             HammerPage = "F1";
-            SwordRedness = 40; // videoda: kırık 72-73, yanıp sönme dolu evresi 73-94, gri evre < 0
         }
 
         /// <summary>Envanter tuşu; boş bırakılmışsa 'I'. Test düğmesi ve StoreTask aynı kuralı kullanır.</summary>

@@ -25,7 +25,7 @@ namespace Nayt1
 
         readonly Func<string> processName;
         readonly Action<string> log;
-        readonly Button toggle = new Button { Text = "Kaydı başlat", AutoSize = true };
+        readonly Button toggle = Theme.Style(new Button { Text = "Kaydı başlat" }, Theme.Accent);
         readonly Label status = new Label { AutoSize = true, Text = "Hazır." };
         volatile bool stopRequested;
         bool recording;
@@ -36,11 +36,9 @@ namespace Nayt1
             this.processName = processName;
             this.log = log;
 
-            var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(8) };
-            panel.Controls.Add(new Label { AutoSize = true, Text = "Kaydı başlat, oyuna geç ve normal oyna. Durdurmak için buraya dön ya da F9'a bas.\r\nSaniyede " + Fps + " kare + fare/tuş olayları kaydedilir." });
-            panel.Controls.Add(toggle);
-            panel.Controls.Add(status);
-            Controls.Add(panel);
+            Controls.Add(Theme.Page(null, Theme.Card("Ekran kaydı",
+                Theme.Note("Kaydı başlat, oyuna geç ve normal oyna. Durdurmak için buraya dön ya da F9'a bas.\r\nSaniyede " + Fps + " kare + fare/tuş olayları kaydedilir."),
+                Theme.Row(toggle, status))));
             toggle.Click += (s, e) => { if (recording) stopRequested = true; else Begin(); };
         }
 

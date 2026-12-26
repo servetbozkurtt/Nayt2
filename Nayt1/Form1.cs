@@ -20,14 +20,30 @@ namespace Nayt1
 
         readonly System.Windows.Forms.Timer monitor = new System.Windows.Forms.Timer { Interval = 200 }; // simge ~1 sn periyotla yanıp söner
         readonly FullBagDetector fullBag = new FullBagDetector();
-        readonly FullBagDetector brokenWeapon = new FullBagDetector(); // aynı kural: yeterince uzun süre kesintisiz
+        // Aynı kural: yeterince uzun süre kesintisiz. İki el ayrı izlenir: hangisi önce kırılırsa hammer'a o bastırır, sonra kırılan öteki el de yeniden bastırır.
+        static readonly string[] Hands = { "sağ el", "sol el" };
+        readonly FullBagDetector[] brokenHands = { new FullBagDetector(), new FullBagDetector() };
+        readonly bool[] hammered = new bool[2];
+        void ResetHands() { for (int i = 0; i < 2; i++) brokenHands[i].Reset(); }
+        readonly StuckDetector stuckDetector = new StuckDetector();
+        CheckBox unstuck;
+        DateTime nextStuckLook;
+        Point lastStuck;
+        int rescues; // aynı yerde üst üste kaç kurtarma: her seferinde başka yönden ve daha uzağa
         readonly Indicator bagIndicator = Indicator.Bag();
         readonly Indicator durabilityIndicator = Indicator.Durability();
-        bool watching, hammered, dumpedDurability;
+        bool watching, dumpedDurability;
         /// <summary>Ağırlık kontrolü aralığı: envanter her seferinde açılıp kapandığı için sık olmasın.</summary>
         const int WeightCheckSeconds = 120;
         DateTime nextWeightCheck = DateTime.UtcNow.AddSeconds(10);
+        CheckBox moveOthers;
+        CheckBox alwaysOnTop;
         CheckBox autoTrash;
+        CheckBox genieControl;
+        /// <summary>Her yer dolunca Town at.</summary>
+        CheckBox town;
+        /// <summary>Koddan eklenen alanları profildeki değerlere getirir (profil yüklenince).</summary>
+        Action showProfile;
         double lastRight = -999, lastLeft = -999;
 
         CancellationTokenSource running;
@@ -39,7 +55,10 @@ namespace Nayt1
         CapturePage capturePage;
         const string TabVip = "VIP", TabDeath = "ÖLÜM";
 
+        /// <summary>Dolu çanta için iş başlatıldı: gösterge sönene ya da süre geçene kadar yeniden başlatılmaz.</summary>
         bool handled;
+        DateTime handledAt;
+        const int RetryMinutes = 10;
 
         private NotifyIcon trayIcon;
         private ContextMenuStrip trayMenu;
@@ -52,6 +71,7 @@ namespace Nayt1
         {
             InitializeComponent();
             connect.Text = "Oyunu bağla (" + ConnectSeconds + " sn)";
+            using (var stream = typeof(Form1).Assembly.GetManifestResourceStream("Nayt1.app.ico")) Icon = new Icon(stream); // pencere, görev çubuğu ve simge alanı
             InitializeTray();
             profilePath = Path.Combine(folder, "profile.json");
             profile = Profile.Load(profilePath);
@@ -61,30 +81,24 @@ namespace Nayt1
             tabs.TabPages.Add(skillPage);
             capturePage = new CapturePage(() => profile.ProcessName, Log);
             tabs.TabPages.Add(capturePage);
-            var stopVip = new Button { Text = "Bu sekmeyi durdur", AutoSize = true };
+            var stopVip = Theme.Style(new Button { Text = "Bu sekmeyi durdur" });
             stopVip.Click += (s, e) => StopTab(TabVip);
-            vipButtons.Controls.Add(stopVip);
-            var stopDeath = new Button { Text = "Bu sekmeyi durdur", AutoSize = true };
+            var stopDeath = Theme.Style(new Button { Text = "Bu sekmeyi durdur" });
             stopDeath.Click += (s, e) => StopTab(TabDeath);
-            deathPanel.Controls.Add(stopDeath);
-            // Hammer ayarlarının başlıkları: açılır kutular neyi seçtirdiğini söylemiyordu.
-            foreach (var pair in new[] { Tuple.Create<string, Control>("Skill barı sayfası:", hammerPage), Tuple.Create<string, Control>("Tuş:", hammerKey) })
+            moveOthers = new CheckBox
             {
-                var caption = new Label { Text = pair.Item1, AutoSize = true, Margin = new Padding(6, 8, 0, 0) };
-                buttons.Controls.Add(caption);
-                buttons.Controls.SetChildIndex(caption, buttons.Controls.IndexOf(pair.Item2));
-            }
-            var moveOthers = new CheckBox
-            {
-                Text = "Listede olmayan eşyaları da taşı (önce VIP, yoksa Magic Bag; 'Üstümde kalsın' kalır)",
+                Text = "Listede olmayan eşyaları da taşı",
                 AutoSize = true,
                 Checked = profile.MoveOthers
             };
             moveOthers.CheckedChanged += (s, e) => { profile.MoveOthers = moveOthers.Checked; Save(); DevLog.Write("UI", "Listede olmayan eşyalar taşınsın: " + moveOthers.Checked); };
-            vipButtons.Controls.Add(moveOthers);
-            autoTrash = new CheckBox { Text = "Ağırlık dolunca otomatik çöpe at (her " + (WeightCheckSeconds / 60.0).ToString("0.##") + " dk envanter açılıp bakılır)", AutoSize = true, Checked = profile.AutoTrash };
+            autoTrash = new CheckBox { Text = "Çanta/ağırlık dolunca otomatik çöpe at", AutoSize = true, Checked = profile.AutoTrash };
             autoTrash.CheckedChanged += (s, e) => { profile.AutoTrash = autoTrash.Checked; Save(); DevLog.Write("UI", "Otomatik ağırlık/çöp kontrolü: " + autoTrash.Checked); };
-            vipButtons.Controls.Add(autoTrash);
+            town = new CheckBox { Text = "Her yer tamamen dolunca Town at", AutoSize = true, Checked = profile.TownWhenFull };
+            town.CheckedChanged += (s, e) => { profile.TownWhenFull = town.Checked; Save(); DevLog.Write("UI", "Dolunca Town: " + town.Checked); };
+            var geniePoint = GenieOptions();
+            var rescue = UnstuckOptions();
+            var huntPoint = CoordinateRow("Ölüm noktası", TabDeath, () => new Point(profile.DeathX, profile.DeathY), p => { profile.DeathX = p.X; profile.DeathY = p.Y; });
             WireGrid();
             ShowItems();
 
@@ -95,7 +109,7 @@ namespace Nayt1
             hammerKey.SelectedItem = profile.HammerKey;
             hammerPage.SelectedItem = profile.HammerPage;
             hammerPage.SelectedIndexChanged += (s, e) => { profile.HammerPage = (string)hammerPage.SelectedItem; Save(); };
-            hammer.CheckedChanged += (s, e) => { profile.Hammer = hammer.Checked; brokenWeapon.Reset(); hammered = false; Save(); };
+            hammer.CheckedChanged += (s, e) => { profile.Hammer = hammer.Checked; ResetHands(); hammered[0] = hammered[1] = false; Save(); };
             hammerKey.SelectedIndexChanged += (s, e) => { profile.HammerKey = (string)hammerKey.SelectedItem; Save(); };
             currentLevel.ValueChanged += (s, e) =>
             {
@@ -126,36 +140,23 @@ namespace Nayt1
                     BeginInvoke((Action)(() => { ApplyScan(found); Activate(); }));
                 }, TabVip);
             };
-            transfer.Click += (s, e) => Start("Aktarım", game => new StoreTask(game, profile, Log).Run(), TabVip);
+            transfer.Click += (s, e) => Start("Aktarım", game => Transfer(game, new StoreTask(game, profile, Log) { TrashAll = true }), TabVip);
             stop.Click += (s, e) => Stop("Durduruldu.");
             monitor.Tick += Watch;
             monitor.Start();
 
-            // Profil yedekleme / yükleme butonları (konumu tasarımcı üzerinden değiştirilebilir)
-            var btnExport = new Button
-            {
-                Text = "Profil Yedekle",
-                Location = new Point(10, 460),
-                Size = new Size(100, 30)
-            };
+            // Profil yedekleme / yükleme butonları
+            var btnExport = Theme.Style(new Button { Text = "Profil yedekle" });
             btnExport.Click += BtnExportProfile_Click;
-            Controls.Add(btnExport);
 
-            var btnImport = new Button
-            {
-                Text = "Profil Yükle",
-                Location = new Point(120, 460),
-                Size = new Size(100, 30)
-            };
+            var btnImport = Theme.Style(new Button { Text = "Profil yükle" });
             btnImport.Click += BtnImportProfile_Click;
-            Controls.Add(btnImport);
 
             // Her zaman üstte: oyunun üstünde kalır (Alt+Tab gerekmez). Pencere öne geçse de odağı oyun alır; girdi için
             // oyunun ön planda olması yine gerekir, bu yüzden Start oyunu öne getirir.
-            var alwaysOnTop = new CheckBox
+            alwaysOnTop = new CheckBox
             {
                 Text = "Her zaman üstte",
-                Location = new Point(235, 466),
                 AutoSize = true,
                 Checked = profile.AlwaysOnTop
             };
@@ -167,16 +168,19 @@ namespace Nayt1
                 Save();
                 DevLog.Write("UI", "Her zaman üstte: " + alwaysOnTop.Checked);
             };
-            Controls.Add(alwaysOnTop);
+            BuildLayout(stopVip, stopDeath, btnExport, btnImport, geniePoint, rescue, huntPoint, GateOptions());
         }
 
         void WireGrid()
         {
-            // Seçenekler tek yerde (ItemChoice). "Sadece Magic Bag'e al": ipucunda "Cannot be traded, sold or stored"
-            // yazan eşyalar warehouse'a girmez; kullanıcı bunu kendisi seçer. Tarama bilgiyi "Not" sütununa yazar.
+            // Seçenekler tek yerde (ItemChoice); hangi eşyanın nereye gideceğine kullanıcı karar verir.
             choiceColumn.Items.Clear();
             choiceColumn.Items.AddRange(ItemChoice.All);
-            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "noteColumn", HeaderText = "Not", ReadOnly = true, FillWeight = 30F });
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "keepColumn", HeaderText = "Üstte kalacak adet", FillWeight = 26, MaxInputLength = 5,
+                ToolTipText = "VIP'e aktarırken üstünüzde kalacak adet (yığınlar için).\n0 = hepsi VIP'e gider. 0'dan büyükse bu eşya Magic Bag'e gitmez."
+            });
 
             // Açılır liste tek tıkla açılsın: hücreye girince düzenleme başlar ve liste kendiliğinden açılır.
             // (Varsayılan davranışta hücre seçmek, düzenlemeye girmek ve listeyi açmak 3 ayrı tıktı.)
@@ -202,7 +206,9 @@ namespace Nayt1
                 if (item == null) return;
                 item.Label = row.Cells[1].Value as string;
                 ItemChoice.Apply(item, row.Cells[2].Value as string);
-                DevLog.Write("Liste", "Eşya güncellendi: etiket='" + item.Label + "' seçim='" + ItemChoice.Of(item) + "' depolanamaz(ipucu)=" + item.CannotStore);
+                int keep;
+                item.KeepCount = int.TryParse(Convert.ToString(row.Cells[3].Value), out keep) ? Math.Max(0, Math.Min(99999, keep)) : 0;
+                DevLog.Write("Liste", "Eşya güncellendi: etiket='" + item.Label + "' seçim='" + ItemChoice.Of(item) + "' üstte kalacak=" + item.KeepCount);
                 Save();
             };
         }
@@ -259,7 +265,39 @@ namespace Nayt1
 
         DeathTask NewDeathTask(Game game, Progress target, double loss, int? knownLevel = null)
         {
-            return new DeathTask(game, target, loss, Log, knownLevel);
+            Point? hunt = profile.DeathX > 0 && profile.DeathY > 0 ? new Point(profile.DeathX, profile.DeathY) : (Point?)null;
+            Action gate = null;
+            if (profile.DeathGate) gate = () => PressSkill(game, profile.GatePage, profile.GateKey);
+            return new DeathTask(game, target, loss, Log, knownLevel, hunt, gate);
+        }
+
+        /// <summary>Skill barının sayfasına (F1-F8) geçip rakamına basar.</summary>
+        static void PressSkill(Game game, string page, string key)
+        {
+            if (page != null && page.StartsWith("F"))
+            {
+                game.Press((Keys)Enum.Parse(typeof(Keys), page));
+                game.Wait(150);
+            }
+            game.Press((Keys)Enum.Parse(typeof(Keys), "D" + key));
+        }
+
+        /// <summary>Ölüm döngüsünde sıkışınca Gate seçeneği.</summary>
+        Control GateOptions()
+        {
+            var on = new CheckBox { Text = "Takılınca Gate skilli at", AutoSize = true, Checked = profile.DeathGate };
+            var page = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = Theme.S(50) };
+            var key = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = Theme.S(45) };
+            page.Items.AddRange(new object[] { "-", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8" });
+            key.Items.AddRange(new object[] { "1", "2", "3", "4", "5", "6", "7", "8", "9", "0" });
+            Action show = () => { on.Checked = profile.DeathGate; page.SelectedItem = profile.GatePage ?? "-"; key.SelectedItem = profile.GateKey ?? "0"; };
+            show();
+            on.CheckedChanged += (s, e) => { profile.DeathGate = on.Checked; Save(); DevLog.Write("UI", "Takılınca Gate: " + on.Checked); };
+            page.SelectedIndexChanged += (s, e) => { profile.GatePage = (string)page.SelectedItem; Save(); };
+            key.SelectedIndexChanged += (s, e) => { profile.GateKey = (string)key.SelectedItem; Save(); };
+            showProfile += show;
+            tips.SetToolTip(on, "Karakter yürürken aynı yerde sıkışırsa Gate ile doğma noktasına ışınlanır, oradan yeniden yürür. Skill barında Gate olmalı.");
+            return Theme.Row(on, Theme.Caption("Sayfa"), page, Theme.Caption("Tuş"), key);
         }
 
         void StartDeath(object sender, EventArgs e)
@@ -280,7 +318,7 @@ namespace Nayt1
             grid.Rows.Clear();
             foreach (var item in profile.Items)
             {
-                int i = grid.Rows.Add(Vision.FromBase64(item.Icon), item.Label, ItemChoice.Of(item), item.CannotStore ? "Depolanamaz: yalnızca Magic Bag" : "");
+                int i = grid.Rows.Add(Vision.FromBase64(item.Icon), item.Label, ItemChoice.Of(item), item.KeepCount);
                 grid.Rows[i].Tag = item;
             }
         }
@@ -293,7 +331,7 @@ namespace Nayt1
         {
             var previous = profile.Items;
             var rebuilt = new List<Item>();
-            int fresh = 0, restricted = 0;
+            int fresh = 0;
             foreach (var scanned in found)
             {
                 Item item = previous.FirstOrDefault(x => !rebuilt.Contains(x) && Vision.SameItem(Vision.FromBase64(x.Icon), scanned.Icon));
@@ -302,8 +340,6 @@ namespace Nayt1
                     item = new Item { Icon = Vision.ToBase64(scanned.Icon), Label = "yeni" };
                     fresh++;
                 }
-                item.CannotStore = scanned.CannotStore; // eskiyse zaten profildeki kural; yeniyse ipucundan okunan
-                if (item.CannotStore) restricted++;
                 rebuilt.Add(item);
             }
             int dropped = previous.Count(p => !rebuilt.Contains(p));
@@ -312,7 +348,7 @@ namespace Nayt1
             ShowItems();
             DevLog.Write("Liste", "Liste baştan kuruldu: " + rebuilt.Count + " eşya (" + fresh + " yeni, " + dropped + " çantadan çıktığı için listeden düştü).");
             Log(found.Count + " farklı eşya listelendi: " + fresh + " yeni, " + (found.Count - fresh) + " önceden bilinen" + (dropped > 0 ? ", " + dropped + " eşya çantada olmadığı için listeden çıktı" : "")
-                + (restricted > 0 ? "; " + restricted + " tanesi 'depolanamaz' (yalnızca Magic Bag)." : "."));
+                + ".");
         }
 
         /// <summary>Bağlanınca oyundan seviyeyi okur; şu anki ve hedef seviyeyi aynı değere ayarlar (ölerek seviye çıkılamaz).</summary>
@@ -392,7 +428,7 @@ namespace Nayt1
             {
                 // Genel durdur: oyunla her türlü etkileşimi keser (görev, otomatik aktarım, hammer, skill/pot, kayıt) ve bağlantıyı düşürür.
                 auto.Checked = hammer.Checked = false;
-                autoTrash.Checked = false;
+                autoTrash.Checked = false; town.Checked = false; unstuck.Checked = false;
                 skillPage.Stop();
                 capturePage.Stop();
                 connected = false;
@@ -411,8 +447,8 @@ namespace Nayt1
             DevLog.Write("UI", "Sekme durdur: " + tab + " (çalışan görev sekmesi=" + (runningTab ?? "yok") + ")");
             switch (tab)
             {
-                case TabVip: auto.Checked = false; autoTrash.Checked = false; break;
-                case "Skill": skillPage.Stop(); break;
+                case TabVip: unstuck.Checked = false; auto.Checked = false; autoTrash.Checked = false; town.Checked = false; break;
+                case "Skill": skillPage.Stop(); hammer.Checked = false; break;
             }
             if ((tab == TabVip || tab == TabDeath) && running != null && runningTab == tab && !running.IsCancellationRequested)
             {
@@ -422,44 +458,129 @@ namespace Nayt1
             else Log(tab + " sekmesi durduruldu (bu sekmede çalışan görev yok ya da kapatıldı).");
         }
 
+        /// <summary>VIP KEY sekmesindeki Genie ayarları: Attack kapat/aç kutusunu kurar, aktarım noktası satırını döndürür.</summary>
+        Control GenieOptions()
+        {
+            genieControl = new CheckBox { Text = "Aktarımda Genie Attack'ı kapat, bitince aç", AutoSize = true, Checked = profile.GenieControl };
+            genieControl.CheckedChanged += (s, e) => { profile.GenieControl = genieControl.Checked; Save(); DevLog.Write("UI", "Aktarımda Genie Attack kapat/aç: " + genieControl.Checked); };
+            showProfile += () => genieControl.Checked = profile.GenieControl;
+            return CoordinateRow("Aktarım noktası", TabVip, () => new Point(profile.GenieX, profile.GenieY), p => { profile.GenieX = p.X; profile.GenieY = p.Y; });
+        }
+
+        /// <summary>Genie takılırsa kurtarma seçeneği ve süresi.</summary>
+        Control UnstuckOptions()
+        {
+            unstuck = new CheckBox { Text = "Genie takılırsa kurtar", AutoSize = true, Checked = profile.UnstuckGenie };
+            unstuck.CheckedChanged += (s, e) => { profile.UnstuckGenie = unstuck.Checked; stuckDetector.Reset(); Save(); DevLog.Write("UI", "Genie takılırsa kurtar: " + unstuck.Checked); };
+            Func<int, decimal> limit = v => Math.Max(10, Math.Min(600, v));
+            var seconds = new NumericUpDown { Minimum = 10, Maximum = 600, Width = Theme.S(55), Value = limit(profile.UnstuckSeconds) };
+            seconds.ValueChanged += (s, e) => { profile.UnstuckSeconds = (int)seconds.Value; Save(); };
+            showProfile += () => { unstuck.Checked = profile.UnstuckGenie; seconds.Value = limit(profile.UnstuckSeconds); };
+            return Theme.Row(unstuck, Theme.Caption("Yerinde kalma süresi (sn)"), seconds);
+        }
+
+        /// <summary>Haritadan nokta seçme satırı (X, Y, "Şu anki konumu al"): Genie aktarımı ve ölüm döngüsü ortak kullanır. 0 = belirlenmemiş.</summary>
+        Control CoordinateRow(string caption, string tab, Func<Point> get, Action<Point> set)
+        {
+            Func<int, decimal> limit = v => Math.Max(0, Math.Min(9999, v));
+            var x = new NumericUpDown { Minimum = 0, Maximum = 9999, Width = Theme.S(60), Value = limit(get().X) };
+            var y = new NumericUpDown { Minimum = 0, Maximum = 9999, Width = Theme.S(60), Value = limit(get().Y) };
+            var here = Theme.Style(new Button { Text = "Şu anki konumu al" });
+            bool showing = false; // iki kutu birlikte doldurulurken yarım değer kaydedilmesin
+            EventHandler changed = (s, e) => { if (showing) return; set(new Point((int)x.Value, (int)y.Value)); Save(); };
+            x.ValueChanged += changed;
+            y.ValueChanged += changed;
+            Action<Point> show = p => { showing = true; x.Value = limit(p.X); y.Value = limit(p.Y); showing = false; };
+            showProfile += () => show(get());
+            here.Click += (s, e) => Start("Konum okuma", game =>
+            {
+                var p = new Walker(game, Log).Position();
+                if (p == null) { Log("Konum okunamadı; koordinatları elle girin."); return; }
+                BeginInvoke((Action)(() => { show(p.Value); changed(null, null); Log(caption + ": " + p.Value.X + ", " + p.Value.Y); }));
+            }, tab);
+            var reset = Theme.Style(new Button { Text = "Sıfırla" });
+            reset.Click += (s, e) => { show(Point.Empty); changed(null, null); Log(caption + " sıfırlandı: karakter yürütülmeyecek."); };
+            return Theme.Row(Theme.Caption(caption), Theme.Caption("X"), x, Theme.Caption("Y"), y, here, reset, Theme.Caption("0 = yürüme"));
+        }
+
+        /// <summary>Aktarım; kullanıcı istediyse süresince Genie Attack kapatılır.</summary>
+        void Transfer(Game game, StoreTask task)
+        {
+            task.CheckFull = profile.TownWhenFull;
+            game.PauseLog = Log; // aktarım yarıda kalmasın: oyun arkaya düşerse Genie, yürüyüş, VIP ve Town olduğu yerde bekler
+            Func<bool> work = () =>
+            {
+                task.Run();
+                if (!task.AllFull) return false;
+                if (profile.DryRun) { Log("DENEME: her yer dolu, Town atılacaktı."); return false; }
+                return new Town(game, Log, folder).Go();
+            };
+            // Yapacak iş yoksa ya da deneme modundaysa Genie'ye dokunma.
+            if (profile.GenieControl && !profile.DryRun && (task.HasWork || task.CheckFull)) GenieCycle.Run(game, profile, Log, work);
+            else work();
+        }
+
+        /// <summary>Genie'nin takılan karakterini kurtarır: Attack Off, açık yöne yürü, Attack On.</summary>
+        void Rescue(Game game)
+        {
+            game.PauseLog = Log;
+            double? hp, mp;
+            using (var frame = game.Capture()) Hud.Vitals(frame, out hp, out mp);
+            if (hp == null) { Log("Karakter ölü görünüyor: kurtarma yapılmadı."); return; }
+            GenieCycle.Run(game, new Profile(), Log, () =>
+            {
+                var walker = new Walker(game, Log);
+                var here = walker.Position();
+                rescues = here != null && Walker.Distance(here.Value, lastStuck) < 15 ? rescues + 1 : 0;
+                if (here != null) lastStuck = here.Value;
+                walker.Escape(Math.Min(24, 8 + 4 * rescues), rescues);
+                return false;
+            });
+        }
+
         async void Watch(object sender, EventArgs e)
         {
             if (!connected) return;
-            if (running != null) { status.Text = "Görev çalışıyor"; return; }
+            if (running != null) { status.Text = "Görev çalışıyor"; stuckDetector.Reset(); return; }
             if (watching) return;
             var window = Game.Find(profile.ProcessName);
             if (window == IntPtr.Zero || Game.Foreground != window)
             {
                 status.Text = window == IntPtr.Zero ? "Oyun bulunamadı" : "Oyun arkada; göstergeler izlenmiyor";
                 fullBag.Reset();
-                brokenWeapon.Reset();
+                ResetHands();
+                stuckDetector.Reset();
                 return;
             }
 
             watching = true;
             try
             {
-                double opacity = 0, redness = 0;
+                double opacity = 0;
+                var redness = new double[2]; // sağ, sol
+                bool lookStuck = unstuck.Checked && DateTime.UtcNow >= nextStuckLook, genieRuns = false;
+                Point? position = null; double? exp = null;
+                if (lookStuck) nextStuckLook = DateTime.UtcNow.AddSeconds(1);
                 IntPtr handle = window;
                 var game = new Game(handle, CancellationToken.None);
                 await Task.Run(() =>
                 {
                     using (var frame = game.Capture())
                     {
+                        if (lookStuck) { position = Hud.Position(frame); exp = Hud.Exp(frame); }
                         using (var frameBag = bagIndicator.Read(frame))
                             if (frameBag != null) opacity = Vision.BagOpacity(frameBag);
                         using (var frameDur = durabilityIndicator.Read(frame))
                             if (frameDur != null)
                             {
                                 double right = Vision.SwordRedness(frameDur);
-                                // Çift elli: sol el silahı da izlenir; hangisi daha kırmızıysa o belirler.
-                                double left = frameDur.Width >= Vision.DurabilityWidth ? Vision.LeftWeaponRedness(frameDur) : double.MinValue;
-                                redness = Math.Max(right, left);
+                                double left = Vision.LeftWeaponRedness(frameDur);
+                                redness[0] = right; redness[1] = left;
                                 if (Math.Abs(right - lastRight) > 8 || Math.Abs(left - lastLeft) > 8)
                                 {
                                     lastRight = right; lastLeft = left;
-                                    DevLog.Write("Silah", "Kırmızılık değişti: sağ el=" + right.ToString("0.0") + " sol el=" + left.ToString("0.0") + " eşik=" + profile.SwordRedness);
-                                    if (Math.Max(right, left) >= profile.SwordRedness && !dumpedDurability)
+                                    DevLog.Write("Silah", "Kırmızılık değişti: sağ el=" + right.ToString("0.0") + " sol el=" + left.ToString("0.0") + " eşik=" + Vision.BrokenRedness);
+                                    if (redness.Max() >= Vision.BrokenRedness && !dumpedDurability)
                                     {
                                         dumpedDurability = true;
                                         try { frameDur.Save(Path.Combine(folder, "debug_durability.png"), System.Drawing.Imaging.ImageFormat.Png); } catch { }
@@ -471,15 +592,21 @@ namespace Nayt1
                 if (running != null) return; // Task was started during monitoring
 
                 bool full = fullBag.Update(opacity, DateTime.UtcNow, profile.BagOpacity, profile.BagSeconds);
-                bool broken = brokenWeapon.Update(redness, DateTime.UtcNow, profile.SwordRedness, profile.BagSeconds);
+                var brokenNow = new bool[2];
+                for (int i = 0; i < 2; i++) brokenNow[i] = brokenHands[i].Update(redness[i], DateTime.UtcNow, Vision.BrokenRedness, profile.BagSeconds);
                 status.Text = "Çanta: " + opacity.ToString("0.00") + (full ? " (DOLU)" : "") +
-                    "   Silah: " + redness.ToString("0") + (broken ? " (KIRIK)" : "");
+                    "   Silah sağ/sol: " + redness[0].ToString("0") + "/" + redness[1].ToString("0") + (brokenNow.Any(b => b) ? " (KIRIK)" : "");
 
                 // Aynı durum için tekrar tekrar deneme: gösterge bir kez sönmeden yeniden tetiklenmez.
-                if (redness < profile.SwordRedness) hammered = false;
-                if (broken && hammer.Checked && !hammered && profile.HammerKey != null && Game.Foreground == handle)
+                string cause = null;
+                for (int i = 0; i < 2; i++)
                 {
-                    hammered = true;
+                    if (redness[i] < Vision.BrokenRedness) hammered[i] = false;
+                    if (brokenNow[i] && !hammered[i]) cause = cause == null ? Hands[i] : "iki el";
+                }
+                if (cause != null && hammer.Checked && profile.HammerKey != null && Game.Foreground == handle)
+                {
+                    for (int i = 0; i < 2; i++) hammered[i] |= brokenNow[i];
                     // Tek tuş olduğu için görev açılmaz; kullanıcı oynarken de çalışır.
                     // Skill barı F tuşuyla sayfa değiştirir; hammer'ın sayfasına geçip rakamına bas.
                     if (profile.HammerPage != null && profile.HammerPage.StartsWith("F"))
@@ -488,20 +615,41 @@ namespace Nayt1
                         await Task.Delay(150);
                     }
                     game.Press((Keys)Enum.Parse(typeof(Keys), "D" + profile.HammerKey));
-                    Log("Silah kırık: hammer tuşuna (" + profile.HammerKey + ") basıldı.");
+                    Log("Silah kırık (" + cause + "): hammer tuşuna (" + profile.HammerKey + ") basıldı.");
                 }
 
-                if (opacity < profile.BagOpacity) handled = false;
+                if (opacity < profile.BagOpacity || DateTime.UtcNow - handledAt > TimeSpan.FromMinutes(RetryMinutes)) handled = false;
                 if (full && auto.Checked && !handled)
                 {
-                    handled = true;
-                    Start("Otomatik aktarım", g => new StoreTask(g, profile, Log).Run(), TabVip);
+                    handled = true; handledAt = DateTime.UtcNow;
+                    Start("Otomatik aktarım", g => Transfer(g, new StoreTask(g, profile, Log) { TrashAll = true }), TabVip);
+                }
+                else if (full && autoTrash.Checked && !handled && profile.Items.Any(i => i.Trash && !i.Store))
+                {
+                    handled = true; handledAt = DateTime.UtcNow;
+                    Start("Çanta dolu: çöpe atma", g =>
+                    {
+                        var task = new StoreTask(g, profile, Log) { WeightOnly = true, TrashAll = true };
+                        if (profile.TownWhenFull) Transfer(g, task); else task.Run(); // Town yoksa VIP açılmaz, Genie'ye dokunmaya gerek yok
+                    }, TabVip);
+                }
+                else if (full && town.Checked && !handled)
+                {
+                    handled = true; handledAt = DateTime.UtcNow;
+                    Start("Çanta dolu: Town kontrolü", g => Transfer(g, new StoreTask(g, profile, Log) { CheckOnly = true }), TabVip);
                 }
                 else if (autoTrash.Checked && DateTime.UtcNow >= nextWeightCheck && profile.Items.Any(i => i.Trash && !i.Store))
                 {
                     // Ağırlık yazısı yalnızca envanter açıkken okunabilir: aralıklı açıp bakılır (açıksa kapatılmaz).
                     nextWeightCheck = DateTime.UtcNow.AddSeconds(WeightCheckSeconds);
                     Start("Ağırlık kontrolü", g => new StoreTask(g, profile, Log) { WeightOnly = true }.Run(), TabVip, true);
+                }
+                else if (lookStuck && stuckDetector.Update(position, exp, DateTime.UtcNow, profile.UnstuckSeconds))
+                {
+                    // Genie'nin durumu pahalı arama ister: yalnızca takılma şüphesinde bakılır. Genie kapalıyken duran karaktere dokunulmaz.
+                    await Task.Run(() => genieRuns = new GeniePanel(game).Read() == GenieState.Running);
+                    stuckDetector.Reset(); // sonuç ne olursa olsun yeniden süre dolsun
+                    if (genieRuns && running == null && unstuck.Checked) Start("Takılma kurtarma", Rescue, TabVip);
                 }
             }
             catch (InvalidOperationException ex) { status.Text = ex.Message; }
@@ -578,6 +726,11 @@ namespace Nayt1
                     profile.Save(profilePath);
 
                     dryRun.Checked = profile.DryRun;
+                    alwaysOnTop.Checked = profile.AlwaysOnTop;
+                    moveOthers.Checked = profile.MoveOthers;
+                    autoTrash.Checked = profile.AutoTrash;
+                    town.Checked = profile.TownWhenFull;
+                    showProfile();
                     hammer.Checked = profile.Hammer;
                     hammerKey.SelectedItem = profile.HammerKey;
                     hammerPage.SelectedItem = profile.HammerPage;

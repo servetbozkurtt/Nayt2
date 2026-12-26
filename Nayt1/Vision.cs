@@ -1,7 +1,9 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace Nayt1
@@ -86,87 +88,6 @@ namespace Nayt1
             return colored > p.Length / 3 / 5;
         }
 
-        /// <summary>İpucu kutusundaki kırmızı kısıt satırının türü.</summary>
-        public enum Restriction
-        {
-            /// <summary>Kırmızı kısıt satırı yok.</summary>
-            None,
-            /// <summary>"Cannot be traded or sold": alınıp satılamaz ama depolanabilir.</summary>
-            TradeOnly,
-            /// <summary>"Cannot be traded, sold or stored": depolanamaz; yalnızca Magic Bag'e taşınabilir.</summary>
-            CannotStore
-        }
-
-        /// <summary>
-        /// İpucu kutusundaki kırmızı kısıt satırını okur. Satır, koyu yarı saydam panel üzerinde ince çizgili soluk
-        /// kırmızı (somon) yazıdır: kırmızımsı pikselin yanında koyu boşluk vardır. Oyun sahnesindeki dolgun kırmızı
-        /// yüzeyler (flama, kumaş) bu yüzden elenir. İki satır türü yazı uzunluğundan ayrılır:
-        /// "traded or sold" (~155 px) ve "traded, sold or stored" (~205 px), 1920x1080 kaydında.
-        /// </summary>
-        /// <param name="frame">Tüm oyun karesi.</param>
-        /// <param name="region">Aranacak bölge (kare koordinatı).</param>
-        /// <param name="scale">Arayüz ölçeği.</param>
-        /// <param name="pixels">En iyi şeridin yazı-benzeri kırmızı piksel sayısı (teşhis).</param>
-        /// <param name="extent">O şeridin yatay yayılımı (%3-%97 yüzdelik), piksel (teşhis).</param>
-        public static Restriction ReadRestriction(Bitmap frame, Rectangle region, double scale, out int pixels, out int extent)
-        {
-            region.Intersect(new Rectangle(0, 0, frame.Width, frame.Height));
-            pixels = 0; extent = 0;
-            if (region.Width < 20 || region.Height < 10) return Restriction.None;
-
-            int w = region.Width, h = region.Height;
-            var px = Pixels(frame, region);
-
-            Func<int, int, bool> red = (x, y) =>
-            {
-                int i = (y * w + x) * 3, b = px[i], g = px[i + 1], r = px[i + 2];
-                return r >= 170 && g <= 135 && b <= 135 && r - g >= 70 && r - b >= 70;
-            };
-            Func<int, int, bool> dark = (x, y) =>
-            {
-                int i = (y * w + x) * 3;
-                return Math.Max(px[i], Math.Max(px[i + 1], px[i + 2])) < 85;
-            };
-
-            int gap = Math.Max(2, (int)Math.Round(4 * scale));
-            var textLike = new bool[w * h];
-            var count = new int[h];
-            for (int y = 0; y < h; y++)
-                for (int x = gap; x < w - gap; x++)
-                {
-                    if (!red(x, y)) continue;
-                    // ince yazı: iki yandan birinde (gap piksel) koyu boşluk var; dolgun kırmızı yüzey değil
-                    if (!dark(x - gap, y) && !dark(x + gap, y)) continue;
-                    textLike[y * w + x] = true;
-                    count[y]++;
-                }
-
-            int band = Math.Max(6, (int)Math.Round(14 * scale));
-            int bestY = -1;
-            for (int y = 0; y + band <= h; y++)
-            {
-                int sum = 0;
-                for (int k = y; k < y + band; k++) sum += count[k];
-                if (sum > pixels) { pixels = sum; bestY = y; }
-            }
-            if (bestY < 0) return Restriction.None;
-
-            var xs = new System.Collections.Generic.List<int>();
-            for (int y = bestY; y < bestY + band; y++)
-                for (int x = 0; x < w; x++)
-                    if (textLike[y * w + x]) xs.Add(x);
-            xs.Sort();
-            extent = xs.Count == 0 ? 0 : xs[(int)(xs.Count * 0.97) >= xs.Count ? xs.Count - 1 : (int)(xs.Count * 0.97)] - xs[(int)(xs.Count * 0.03)];
-
-            if (pixels < MinRestrictionPixels * scale * scale || extent < MinTradeOnlyWidth * scale) return Restriction.None;
-            return extent >= MinCannotStoreWidth * scale ? Restriction.CannotStore : Restriction.TradeOnly;
-        }
-
-        // Gerçek kısıt satırları 278-383 kırmızı piksel verdi; ekrandaki kırmızı süsler/kenarlıklar 52-66 (kayıt 165111, 12 eşya ölçümü).
-        public static int MinRestrictionPixels = 150;
-        public static int MinTradeOnlyWidth = 120;
-        public static int MinCannotStoreWidth = 160;
-
         public static bool SameItem(Bitmap a, Bitmap b)
         {
             return Difference(a, b) < 16; // ölçülen: aynı eşya <= 13.5, farklı eşya >= 18
@@ -174,17 +95,40 @@ namespace Nayt1
 
         /// <summary>Silah göstergesindeki kılıcın, hemen çevresine göre ne kadar kırmızı olduğu.</summary>
         /// <param name="crop">Indicator.Durability().Read sonucu (100x90).</param>
-        public static double SwordRedness(Bitmap crop) { return WeaponRedness(crop, false); }
+        public static double SwordRedness(Bitmap crop) { return WeaponRedness(crop); }
 
-        /// <summary>Sol el silahı: figürün sağ yanında, sağ el kılıcının ayna görüntüsü (figür merkezi x=57 etrafında).
-        /// ÇİFT ELLİ silahta sol el kırılınca bu bölge kızarır. Konum aynalama varsayımıdır; gerçek kareyle doğrulanmadı.</summary>
-        public static double LeftWeaponRedness(Bitmap crop) { return WeaponRedness(crop, true); }
+        /// <summary>
+        /// Sol el: figürün sağ yanındaki kırmızı leke. Oradaki silahın biçimi (kılıç, balta, kalkan)
+        /// bilinmediği için biçim aranmaz; kılıç kadar büyük bir kırmızı alan yeter. Gerçek kırık sol el karesiyle doğrulanmadı.
+        /// </summary>
+        public static double LeftWeaponRedness(Bitmap crop)
+        {
+            // Kırık rengi saf kırmızıdır (yeşil ve mavi eşit, az); kızıl toprakta yeşil maviden belirgin fazladır.
+            Func<int, int, double> pure = (x, y) =>
+            {
+                Color c = crop.GetPixel(x, y);
+                return c.R > 1.6 * c.G && c.G - c.B < 15 ? c.R - (c.G + c.B) / 2.0 : 0;
+            };
+            var red = new List<double>();
+            int right = Math.Min(crop.Width, 105); // 105: oyunda ekranın kenarı
+            double above = 0; int n = 0;           // figürün üst yanları: silahsız zemin (ekran bütünüyle kızardığında düşülür)
+            for (int x = 71; x < right; x++)
+            {
+                for (int y = 26; y < 68; y++) red.Add(pure(x, y));
+                for (int y = 2; y < 22; y++) { above += pure(x, y) + pure(x - 66, y); n += 2; }
+            }
+            red.Sort();
+            const int blob = 150; // sağ el kılıcı ~200 piksel
+            return red.Skip(red.Count - blob).Average() - 2 * above / n;
+        }
+
+        /// <summary>Silahın kırık sayıldığı kırmızılık. Ölçülen: kırık 100-130 (küçük ekranda, sönük evrede 37); yanıp sönen silah her saniye 0'ın altına iner.</summary>
+        public const double BrokenRedness = 30;
 
         /// <summary>Gösterge kırpmasının genişliği: sağ el kılıcı (x 5-43) ile ayna sol el bölgesi (x 71-109) birlikte sığsın.</summary>
         public const int DurabilityWidth = 120;
-        const int FigureMirror = 114; // x' = 114 - x
 
-        static double WeaponRedness(Bitmap crop, bool left)
+        static double WeaponRedness(Bitmap crop)
         {
             double inside = 0, outside = 0;
             int ni = 0, no = 0;
@@ -195,9 +139,8 @@ namespace Nayt1
                         // maske: beyaz = kılıç, gri = çevresi
                         int m = mask.GetPixel(x, y).R;
                         if (m < 60) continue;
-                        int cx = left ? FigureMirror - x : x;
-                        if (cx < 0 || cx >= crop.Width) continue;
-                        Color c = crop.GetPixel(cx, y);
+                        if (x >= crop.Width) continue;
+                        Color c = crop.GetPixel(x, y);
                         double red = c.R - (c.G + c.B) / 2.0;
                         if (m > 200) { inside += red; ni++; }
                         else { outside += red; no++; }

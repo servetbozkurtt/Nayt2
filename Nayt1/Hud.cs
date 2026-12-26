@@ -13,132 +13,54 @@ namespace Nayt1
         const int GlyphWidth = 6, GlyphHeight = 9;
 
         /// <summary>
-        /// Sol üstteki "Lv54". Oyun bunu Verdana 11 px ile (yumuşatmasız) çizdiği için her seviye aynı
-        /// yazıyla çizilip karşılaştırılır. Net bir eşleşme yoksa null.
+        /// Sol üstteki "Lv54". Önce "L" harfi (dik çizgi + taban) çapa olarak aranır, sonraki iki hücre rakam şablonlarıyla
+        /// karşılaştırılır (<see cref="Digits"/>). Emin değilse null: yanlış seviye okumak okumamaktan kötüdür.
         /// </summary>
         public static int? Level(Bitmap frame)
         {
-            // Önce piksel olduğu gibi (oyun arayüzü çoğu çözünürlükte aynı piksel boyutunda kalır); eşleşme yoksa ve çözünürlük
-            // 1080p değilse arayüz ölçeklenmiş olabilir: yazı 1080p boyutuna getirilip yeniden denenir.
-            var area = LevelBrightness(frame, 1.0);
-            int? level = MatchLevel(area);
+            var reference = new Rectangle(0, 0, 90, 40);
             double sc = UiSpace.Scale();
-            if (!level.HasValue) DumpLevelArea(frame, null, "okunamadı: " + LastLevelTrace);
-            if (level.HasValue || Math.Abs(sc - 1) < 0.01) return level;
-            string native = LastLevelTrace;
-            level = MatchLevel(LevelBrightness(frame, sc));
-            LastLevelTrace = "ölçeksiz: " + native + " | ölçekli(" + sc.ToString("0.00") + "): " + LastLevelTrace;
+            // Arayüz çoğu çözünürlükte aynı piksel boyutunda kalır; tutmazsa ölçeklenmiş arayüz için 1080p boyutuna indirilip denenir.
+            int? level = MatchLevel(Digits.Ink(frame, Rectangle.Intersect(reference, new Rectangle(Point.Empty, frame.Size)), false));
+            if (level == null && Math.Abs(sc - 1) >= 0.01)
+                using (var crop = Vision.Resample(frame, UiSpace.TopLeft(frame.Size, reference), reference.Size))
+                    level = MatchLevel(Digits.Ink(crop, reference, false));
+            if (level == null) DumpLevelArea(frame, null, "okunamadı: " + LastLevelTrace);
             return level;
         }
 
-        /// <summary>
-        /// Sol üstteki 90x40 alanın parlaklık haritası (0-1). İkili (yazı/değil) yerine kademeli tutulur: oyun yazısı bazı
-        /// bilgisayarlarda yumuşatılmış/farklı kontrastla çiziliyor, ikili eşik 6 ile 5 gibi rakamları karıştırıyordu.
-        /// scale != 1 ise alan o oranda büyütülüp 90x40'a indirgenir.
-        /// </summary>
-        static float[,] LevelBrightness(Bitmap frame, double scale)
+        static int? MatchLevel(float[,] ink)
         {
-            var area = new float[90, 40];
-            Bitmap source = frame; bool owned = false;
-            if (Math.Abs(scale - 1) >= 0.01)
-            {
-                int cw = Math.Min(frame.Width, (int)Math.Ceiling(90 * scale)), ch = Math.Min(frame.Height, (int)Math.Ceiling(40 * scale));
-                using (var crop = frame.Clone(new Rectangle(0, 0, cw, ch), System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+            const int digitsAt = 12, height = 8; // "L" dik çizgisinin 12 px sağında ilk rakam hücresi
+            double best = double.MaxValue; int level = 0; double worst = 0, margin = 0;
+            for (int top = 8; top <= 26; top++)
+                for (int left = 24; left <= 46; left++)
                 {
-                    source = new Bitmap(90, 40); owned = true;
-                    using (var g = Graphics.FromImage(source))
-                    {
-                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-                        g.DrawImage(crop, new Rectangle(0, 0, 90, 40), 0, 0, (float)(90 * scale), (float)(40 * scale), GraphicsUnit.Pixel);
-                    }
+                    // 'L': 8 satır dolu dik çizgi, hemen sağı üstte boş, tabanı dolu.
+                    double stem = Digits.Amount(ink, left, top, 1, height), right = Digits.Amount(ink, left + 1, top, 3, height - 1);
+                    double foot = Digits.Amount(ink, left + 1, top + height - 1, 3, 1);
+                    if (stem < 4.5 || right > 5 || foot < 2) continue;
+                    double c1, m1, c2, m2;
+                    int d1 = Digits.Best(ink, left + digitsAt, top, true, out c1, out m1);
+                    if (d1 == 0) continue;
+                    int d2 = Digits.Best(ink, left + digitsAt + Digits.Pitch, top, true, out c2, out m2);
+                    bool single = Digits.Amount(ink, left + digitsAt + Digits.Pitch, top, 4, height) < 3; // tek haneli: rakamdan sonra boşluk
+                    double cost = single ? c1 : (c1 + c2) / 2;
+                    if (cost >= best) continue;
+                    best = cost;
+                    level = single ? d1 : d1 * 10 + d2;
+                    worst = single ? c1 : Math.Max(c1, c2);
+                    margin = single ? m1 : Math.Min(m1, m2);
                 }
-            }
-            try
-            {
-                for (int y = 0; y < 40 && y < source.Height; y++)
-                    for (int x = 0; x < 90 && x < source.Width; x++)
-                    {
-                        var c = source.GetPixel(x, y);
-                        // Yazı açık sarı/beyaz (~570+), arka plan koyu/orta (~<330): aradaki değerler kademeli.
-                        area[x, y] = Math.Max(0f, Math.Min(1f, (c.R + c.G + c.B - 330) / 240f));
-                    }
-            }
-            finally { if (owned) source.Dispose(); }
-            return area;
+            LastLevelTrace = level == 0 ? "'Lv' yazısı bulunamadı" : "Lv" + level + " en kötü rakam farkı=" + worst.ToString("0.0") + " en küçük güven=" + margin.ToString("0.0");
+            return level > 0 && level <= 83 && worst <= DigitMaxCost && margin >= DigitMinMargin ? level : (int?)null;
         }
 
-        static int? MatchLevel(float[,] area)
-        {
-            const int width = 40, height = 8, digitsStart = 12; // "Lv" 12 sütun; oyundaki 'v' 1 px farklı, karşılaştırılmaz
-            int best = 0; double bestCost = double.MaxValue, secondCost = double.MaxValue;
+        // Kayıpsız karede doğru rakamın farkı ~0-2, en yakın yanlış rakamınki 8+.
+        const double DigitMaxCost = 9, DigitMinMargin = 2.5;
 
-            for (int level = 1; level <= 83; level++)
-            {
-                bool[,] mask = LevelMask(level);
-                // Tüm adaylar aynı genişlikte (2 rakamlık) karşılaştırılır: kısa aday daha az sütun karşılaştırıp ucuza çıkmasın
-                // ("Lv5", "Lv54"ün başıyla eşleşmesin). Oyuncu adı en erken 3. rakam yerinden sonra başlar.
-                const int end = 12 + 2 * 7 + 1;
-                double cost = double.MaxValue;
-                for (int top = 4; top <= 28; top++)
-                    for (int left = 16; left <= 50; left++)
-                    {
-                        double sum = 0;
-                        for (int y = 0; y < height && sum < cost; y++)
-                            for (int x = 0; x < end && x < width; x += x == 4 ? digitsStart - 4 : 1) // 'L' hizayı tutar
-                                sum += Math.Abs(area[left + x, top + y] - (mask[x, y] ? 1f : 0f));
-                        cost = Math.Min(cost, sum);
-                    }
-                if (cost < bestCost) { secondCost = bestCost; bestCost = cost; best = level; }
-                else secondCost = Math.Min(secondCost, cost);
-            }
-            LastLevelTrace = "en iyi=Lv" + best + " maliyet=" + bestCost.ToString("0.0") + " sonraki maliyet=" + secondCost.ToString("0.0");
-            // Yanlış seviye okumak okumamaktan kötü: emin değilsek null döner, kullanıcı elle girer.
-            return bestCost <= LevelMaxCost && secondCost - bestCost >= LevelMinMargin ? best : (int?)null;
-        }
-
-        const double LevelMaxCost = 14, LevelMinMargin = 2;
-
-        /// <summary>Son Level() okumasının en iyi adayı ve ikinci adaya göre farkı (teşhis logu için).</summary>
+        /// <summary>Son Level() okumasının ayrıntısı (log için).</summary>
         public static string LastLevelTrace = "";
-
-        /// <summary>
-        /// 1..83 için "LvNN" yazısının maskeleri (Verdana 11 px, 1920x1080 kayıtla üretilip koda gömüldü). Çalışma anında sistemin
-        /// Verdana çizimine bağlı kalınmaz: başka bilgisayarda yazı tipi/çizim farkı 51/61 gibi karışıklık yaratabilir.
-        /// Her seviye 40 sütun; sütun başına 1 bayt (bit y = satır y).
-        /// </summary>
-        const string LevelMasksBase64 = "/4CAgIAADDDAMAwAAIKC/4CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHaJiYl2AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAA6RkVE+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAABCgYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAADAoJCL/IAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAABPiYmJcQAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAAB8iomJcAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAAABwTENAwAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAAB2iYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAIKC/4CAAAAOkZFRPgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAABCgYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGADAoJCL/IAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAABPiYmJcQAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAAB8iomJcAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAAABwTENAwAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAAB2iYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAMKhkYmGAAAOkZFRPgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AABCgYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2ADAoJCL/IAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AABPiYmJcQAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AAB8iomJcAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AAABwTENAwAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AAB2iYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAEKBiYl2AAAOkZFRPgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAABCgYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gADAoJCL/IAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAABPiYmJcQAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAAB8iomJcAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAAABwTENAwAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAAB2iYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAMCgkIv8gAAAOkZFRPgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAABCgYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxADAoJCL/IAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAABPiYmJcQAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAAB8iomJcAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAAABwTENAwAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAAB2iYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAE+JiYlxAAAOkZFRPgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAABCgYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwADAoJCL/IAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAABPiYmJcQAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAAB8iomJcAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAAABwTENAwAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAAB2iYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHyKiYlwAAAOkZFRPgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAABCgYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DADAoJCL/IAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAABPiYmJcQAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAAB8iomJcAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAAABwTENAwAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAAB2iYmJdgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAAHBMQ0DAAAOkZFRPgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHaJiYl2AAB+gYGBfgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHaJiYl2AACCgv+AgAAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHaJiYl2AADCoZGJhgAAAAAAAAAAAAAAAAAAAA==,/4CAgIAADDDAMAwAAHaJiYl2AABCgYmJdgAAAAAAAAAAAAAAAAAAAA==";
-        static bool[][,] levelMasks;
-
-        static bool[,] LevelMask(int level)
-        {
-            if (levelMasks == null)
-            {
-                var parts = LevelMasksBase64.Split(',');
-                var all = new bool[parts.Length][,];
-                for (int l = 0; l < parts.Length; l++)
-                {
-                    byte[] bytes = Convert.FromBase64String(parts[l]);
-                    var m = new bool[40, 8];
-                    for (int x = 0; x < 40; x++) for (int y = 0; y < 8; y++) m[x, y] = (bytes[x] & (1 << y)) != 0;
-                    // Oyunun '6'sı sistem Verdana çiziminden 2 piksel farklı (başka bilgisayarın karesinden ölçüldü): 51/61 karışıyordu.
-                    int lv = l + 1;
-                    if (lv >= 10 && lv / 10 == 6) ApplyGameSix(m, 13);
-                    if (lv % 10 == 6 && lv >= 10) ApplyGameSix(m, 19);
-                    all[l] = m;
-                }
-                levelMasks = all;
-            }
-            return levelMasks[level - 1];
-        }
-
-        /// <summary>Oyunun '6' rakamı (5x8): .###. / #.... / #.... / ####. / #...# / #...# / #...# / .###. ; box = rakamın sol sütunu.</summary>
-        static void ApplyGameSix(bool[,] m, int box)
-        {
-            string[] rows = { ".###.", "#....", "#....", "####.", "#...#", "#...#", "#...#", ".###." };
-            for (int y = 0; y < 8; y++)
-                for (int x = 0; x < 5; x++) m[box + x, y] = rows[y][x] == '#';
-        }
 
         static bool levelDumped;
 
@@ -168,106 +90,83 @@ namespace Nayt1
         }
 
 
-        static bool Any(bool[,] mask, int column, int height)
-        {
-            for (int y = 0; y < height; y++)
-                if (mask[column, y]) return true;
-            return false;
-        }
-
-        /// <summary>Yazıyı ilk mürekkepli satır ve sütundan başlayan bir maskeye çizer.</summary>
-        static bool[,] Render(string text, int width, int height)
-        {
-            using (var bmp = new Bitmap(width + 10, height + 12))
-            using (var g = Graphics.FromImage(bmp))
-            using (var font = new Font("Verdana", 11, GraphicsUnit.Pixel))
-            {
-                g.Clear(Color.Black);
-                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.SingleBitPerPixelGridFit;
-                g.DrawString(text, font, Brushes.White, 0, 0, StringFormat.GenericTypographic);
-                int left = bmp.Width, top = bmp.Height;
-                for (int y = 0; y < bmp.Height; y++)
-                    for (int x = 0; x < bmp.Width; x++)
-                        if (IsInk(bmp.GetPixel(x, y))) { left = Math.Min(left, x); top = Math.Min(top, y); }
-                var mask = new bool[width, height];
-                for (int y = 0; y < height && top + y < bmp.Height; y++)
-                    for (int x = 0; x < width && left + x < bmp.Width; x++) mask[x, y] = IsInk(bmp.GetPixel(left + x, top + y));
-                return mask;
-            }
-        }
-
         /// <summary>Son Position() okumasının nedeni (teşhis logu için).</summary>
         public static string LastPositionTrace = "";
 
-        const int PositionFontPx = 10; // kayıtta konum yazısı Verdana 9-10 px ile eşleşti (7 px yüksek rakamlar)
-        const string PositionFont = "Verdana";
-        static List<Bitmap> digitTemplates;
-        static List<Rectangle> digitBoxes;
-
-        static void BuildDigitTemplates()
-        {
-            if (digitTemplates != null) return;
-            var bitmaps = new List<Bitmap>(); var boxes = new List<Rectangle>();
-            for (int d = 0; d <= 9; d++)
-            {
-                var bmp = new Bitmap(24, 24);
-                using (var g = Graphics.FromImage(bmp))
-                using (var font = new Font(PositionFont, PositionFontPx, GraphicsUnit.Pixel))
-                {
-                    g.Clear(Color.Black);
-                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.SingleBitPerPixelGridFit;
-                    g.DrawString(d.ToString(), font, Brushes.White, 2, 2, StringFormat.GenericTypographic);
-                }
-                int left = 24, top = 24, right = -1, bottom = -1;
-                for (int y = 0; y < 24; y++)
-                    for (int x = 0; x < 24; x++)
-                        if (IsInk(bmp.GetPixel(x, y))) { left = Math.Min(left, x); top = Math.Min(top, y); right = Math.Max(right, x); bottom = Math.Max(bottom, y); }
-                bitmaps.Add(bmp); boxes.Add(Rectangle.FromLTRB(left, top, right + 1, bottom + 1));
-            }
-            digitBoxes = boxes; digitTemplates = bitmaps;
-        }
+        // Konum yazısı bölgesi (sol üst, 1080p kaydı). Rakamlar 7 px aralıklı hücrelerde; 2-8. satırlar rakam satırları.
+        static readonly Rectangle PositionBand = new Rectangle(52, 77, 126, 11);
+        const int DigitPitch = Digits.Pitch, DigitTop = 2;
 
         /// <summary>
-        /// Sol üstteki "Karus 1045, 986" konum yazısı (HP/MP çubuklarının altı). Etiket (ülke adı) atlanır, sağdan
-        /// ayrılan rakamlar okunur. Emin değilse null; neden <see cref="LastPositionTrace"/> içinde.
+        /// Sol üstteki "Karus 1045, 986" konum yazısı (HP/MP çubuklarının altı). Rakamlar tek tek kesilmez: bazı PC'lerde yazı
+        /// yumuşatması yüzünden komşu rakamlar birbirine değiyor. Bunun yerine yazının tamamı "n rakam, virgül, n rakam" dizilimi
+        /// olarak sabit aralıklı şablonlarla eşleştirilir; mürekkebin hepsini en iyi açıklayan dizilim kazanır.
+        /// Emin değilse null; neden <see cref="LastPositionTrace"/> içinde.
         /// </summary>
         public static Point? Position(Bitmap frame)
         {
-            BuildDigitTemplates();
-            double s = UiSpace.Scale();
-            var band = UiSpace.TopLeft(frame.Size, new Rectangle(52, 75, 125, 16)); // sol üste tutunur
-            var glyphs = Glyphs(frame, band);
-            if (glyphs.Count < 6) { LastPositionTrace = "konum yazısı bulunamadı (karakter=" + glyphs.Count + ", bölge=" + band + ")"; return null; }
-            // Etiket ("Karus") ile sayı arasındaki boşluk en büyüğü (~7 px); virgülden sonraki boşluk daha dar (~3 px).
-            int first = 0, widest = 0;
-            for (int i = 0; i + 1 < glyphs.Count; i++)
+            var area = UiSpace.TopLeft(frame.Size, PositionBand); // sol üste tutunur
+            if (area.Width < 60 || area.Height < 8) { LastPositionTrace = "bölge kare dışında " + area; return null; }
+            int w = PositionBand.Width;
+            float[,] ink;
+            using (var crop = Vision.Resample(frame, area, PositionBand.Size))
+                ink = Digits.Ink(crop, new Rectangle(0, DigitTop, w, 7), true);
+
+            // Sütun mürekkebi ve sağdan toplamı; hücre başına en iyi rakam ve maliyeti (hücredeki açıklanmayan fark).
+            var column = new double[w]; var suffix = new double[w + 1];
+            for (int x = w - 1; x >= 0; x--) { for (int y = 0; y < 7; y++) column[x] += ink[x, y]; suffix[x] = suffix[x + 1] + column[x]; }
+            if (suffix[0] < 20) { LastPositionTrace = "konum yazısı yok (mürekkep=" + suffix[0].ToString("0") + ")"; return null; }
+            var digit = new int[w]; var gain = new double[w]; var second = new double[w]; var cell = new double[w];
+            for (int x = 0; x + DigitPitch <= w; x++)
             {
-                int gap = glyphs[i + 1].X - glyphs[i].Right;
-                if (gap >= 5 * s && gap > widest) { widest = gap; first = i + 1; }
+                double own = 0, cost, margin1;
+                for (int c = 0; c < DigitPitch; c++) own += column[x + c];
+                digit[x] = Digits.Best(ink, x, 0, false, out cost, out margin1);
+                gain[x] = cost - own;       // bu hücreyi rakam saymanın toplam maliyete etkisi
+                second[x] = margin1;        // ikinci adaya fark (güven)
+                cell[x] = cost;
             }
-            string text = "";
-            for (int i = first; i < glyphs.Count; i++)
+
+            double top = double.MaxValue, bestTotal = 0; int bestStart = -1, bestLeft = 0, bestGap = 0, bestRight = 0;
+            for (int start = 20; start + 2 * DigitPitch < w; start++)
             {
-                var glyph = glyphs[i];
-                if (glyph.Height <= 5 * s && glyph.Width <= 3 * s) { text += ","; continue; }
-                double[] shape = Shape(frame, glyph);
-                int best = -1; double bestScore = 0.30;
-                for (int d = 0; d <= 9; d++)
+                // Sayının solunda etiketle ("Karus") arasında boşluk olmalı; rakam arası boşluk en çok 3 px.
+                double before = 0;
+                for (int c = 1; c <= 5; c++) before += column[start - c];
+                if (before > 1.5) continue;
+                double leftGain = 0;
+                for (int n1 = 1; n1 <= 4 && start + n1 * DigitPitch <= w - DigitPitch; n1++)
                 {
-                    double[] t = Shape(digitTemplates[d], digitBoxes[d]);
-                    double sum = 0;
-                    for (int k = 0; k < GlyphWidth * GlyphHeight; k++) sum += Math.Abs(shape[k] - t[k]);
-                    double score = sum / (GlyphWidth * GlyphHeight) + Math.Abs(shape[GlyphWidth * GlyphHeight] - t[GlyphWidth * GlyphHeight]) * 0.3;
-                    if (score < bestScore) { bestScore = score; best = d; }
+                    leftGain += gain[start + (n1 - 1) * DigitPitch];
+                    for (int gap = 5; gap <= 7; gap++) // virgül + boşluk
+                    {
+                        int right = start + n1 * DigitPitch + gap;
+                        double rightGain = 0;
+                        for (int n2 = 1; n2 <= 4 && right + n2 * DigitPitch <= w; n2++)
+                        {
+                            rightGain += gain[right + (n2 - 1) * DigitPitch];
+                            double total = suffix[start] + leftGain + rightGain;
+                            // Yalnız açıklanmayana bakılırsa sağdaki boş alan kazanır: açıklanan mürekkep ödüllendirilir.
+                            double score = 2 * total - suffix[start];
+                            if (score < top) { top = score; bestTotal = total; bestStart = start; bestLeft = n1; bestGap = gap; bestRight = n2; }
+                        }
+                    }
                 }
-                if (best < 0) { LastPositionTrace = "rakam tanınmadı: kutu=" + glyph + " metin='" + text + "'"; return null; }
-                text += best;
             }
+            if (bestStart < 0) { LastPositionTrace = "sayı başlangıcı bulunamadı"; return null; }
+            string text = ""; double margin = double.MaxValue, worst = 0;
+            for (int i = 0; i < bestLeft + bestRight; i++)
+            {
+                int at = bestStart + i * DigitPitch + (i >= bestLeft ? bestGap : 0);
+                if (i == bestLeft) text += ",";
+                text += digit[at];
+                margin = Math.Min(margin, second[at]);
+                worst = Math.Max(worst, cell[at]);
+            }
+            LastPositionTrace = text + " (en kötü rakam farkı=" + worst.ToString("0.0") + ", en küçük güven=" + margin.ToString("0.0") + ", başlangıç=" + bestStart + ", ara=" + bestGap + ")";
+            if (worst > DigitMaxCost || margin < DigitMinMargin) { LastPositionTrace = "emin değil: " + LastPositionTrace; return null; }
             var parts = text.Split(',');
-            int x, y;
-            if (parts.Length == 2 && int.TryParse(parts[0], out x) && int.TryParse(parts[1], out y)) { LastPositionTrace = "okundu: " + text; return new Point(x, y); }
-            LastPositionTrace = "biçim anlaşılamadı: '" + text + "'";
-            return null;
+            return new Point(int.Parse(parts[0]), int.Parse(parts[1]));
         }
 
         public static double? Exp(Bitmap frame)
@@ -377,58 +276,52 @@ namespace Nayt1
         }
 
         /// <summary>
-        /// Seçili hedefin adı, ekranın üst ortasındaki can çubuğunun üstünde yeşil yazıyla görünür (canavar ekranın kenarında ya da
-        /// başka şeylerin arkasında olsa da). Yazıyı verilen ada göre eşler; aranan ad değilse false.
+        /// Verilen canavar seçili mi: seçili hedefin adı ekranın üst ortasında, can çubuğunun üstünde yazar. Ad, oyunun kendi harf
+        /// pikselleriyle (target_*.png: beyaz = harf, siyah = kontur, gri = arkaplan) eşlenir. Yazının rengi canavarın seviyesine
+        /// göre değişir, bu yüzden yalnızca parlaklığa bakılır; arkaplan hiç sayılmaz (arkada koyu bir yapı olabilir).
         /// </summary>
         public static bool IsTargeted(Bitmap frame, string name)
         {
-            return TargetBanner(frame, name); // bant yoksa/başka adsa seçili değil
+            LastTargetScore = 0;
+            double scale = UiSpace.Scale();
+            var strip = UiSpace.TopCenter(frame.Size, new Rectangle(780, 4, 360, 34));
+            if (strip.Width < 20 || strip.Height < 10) return false;
+            var pixels = Vision.Pixels(frame, strip);
+            using (var template = Finder.Template(name == "Burning Skeleton" ? "target_burning" : "target_champion", scale))
+            {
+                int w = template.Width, h = template.Height;
+                var mask = Vision.Pixels(template);
+                var ink = new List<Point>(); var outline = new List<Point>();
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++)
+                    {
+                        int v = mask[(y * w + x) * 3];
+                        if (v > 200) ink.Add(new Point(x, y)); else if (v < 50) outline.Add(new Point(x, y));
+                    }
+                for (int top = 0; top + h <= strip.Height; top++)
+                    for (int left = 0; left + w <= strip.Width; left++)
+                    {
+                        int offset = (top * strip.Width + left) * 3, dark = 0, bright = 0;
+                        foreach (var p in outline)
+                        {
+                            int i = offset + (p.Y * strip.Width + p.X) * 3;
+                            if (pixels[i] + pixels[i + 1] + pixels[i + 2] < 130) dark++;
+                        }
+                        if (dark < outline.Count * TargetMatch) continue;
+                        foreach (var p in ink)
+                        {
+                            int i = offset + (p.Y * strip.Width + p.X) * 3;
+                            if (Math.Max(pixels[i], Math.Max(pixels[i + 1], pixels[i + 2])) > 140) bright++;
+                        }
+                        LastTargetScore = Math.Max(LastTargetScore, Math.Min(dark / (double)outline.Count, bright / (double)ink.Count));
+                    }
+            }
+            return LastTargetScore >= TargetMatch;
         }
 
-        /// <summary>
-        /// Üst ortadaki hedef adı bandı: yazı canavarın seviyesine göre yeşil/beyaz/sarı olabilir ama hep koyu konturludur.
-        /// Koyu pikselli sütunların kapsadığı genişlik, Verdana kalın yazının ölçülen genişliğiyle (kalibrasyon katsayısıyla)
-        /// karşılaştırılır; iki ad arasındaki fark ~%12 olduğundan ad ayırt edilir. Ayrıca can çubuğu görünür olmalı.
-        /// </summary>
-        static bool TargetBanner(Bitmap frame, string name)
-        {
-            LastBannerWidth = 0;
-            double sc = UiSpace.Scale();
-            if (TargetHealth(frame) == null) return false; // can çubuğu yok: hedef seçili değil
-            var strip = UiSpace.TopCenter(frame.Size, new Rectangle(780, 8, 360, 20));
-            int x0 = strip.X, x1 = strip.Right, y0 = strip.Y, y1 = strip.Bottom;
-            var pixels = Vision.Pixels(frame);
-            int stride = frame.Width * 3, min = int.MaxValue, max = -1;
-            for (int x = x0; x < x1; x++)
-            {
-                int c = 0;
-                for (int y = y0; y < y1; y++)
-                {
-                    int i = y * stride + x * 3;
-                    if (pixels[i] + pixels[i + 1] + pixels[i + 2] < 110) c++;
-                }
-                if (c >= 2) { if (x < min) min = x; if (x > max) max = x; }
-            }
-            if (max < 0) return false;
-            double width = (max - min + 1) / sc;
-            LastBannerWidth = width;
-            double center = ((min + max) / 2.0 - frame.Width / 2.0) / sc + 960; // 1920 kayıt koordinatında
-            if (Math.Abs(center - 952) > 40) return false;
-
-            double expected;
-            using (var bmp = new Bitmap(8, 8))
-            using (var g = Graphics.FromImage(bmp))
-            using (var font = new Font("Verdana", 11, FontStyle.Bold, GraphicsUnit.Pixel))
-            {
-                g.PageUnit = GraphicsUnit.Pixel;
-                expected = g.MeasureString(name, font, 10000, StringFormat.GenericTypographic).Width * BannerFactor;
-            }
-            return Math.Abs(width - expected) <= expected * 0.035;
-        }
-
-        /// <summary>Ölçülen bant genişliği / Verdana-kalın-11px genişliği (iki farklı ad ve kareyle ölçüldü: 1,070 ve 1,072).</summary>
-        const double BannerFactor = 1.071;
-        public static double LastBannerWidth;
+        const double TargetMatch = 0.88;
+        /// <summary>Son IsTargeted çağrısında adın eşleşme oranı (0-1; 0 = kontur hiçbir yerde tutmadı).</summary>
+        public static double LastTargetScore;
 
         static bool IsTargetedAboveMonster(Bitmap frame, string name)
         {

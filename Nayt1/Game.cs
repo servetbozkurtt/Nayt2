@@ -11,6 +11,48 @@ namespace Nayt1
     /// <summary>Oyunla tek temas: ekrandan kare almak ve SendInput ile tuş/fare göndermek.</summary>
     public class Game
     {
+        /// <summary>Bekleme, ekrandan okunan plana göre yapılacak girdinin önüne girdi: plan eskimiş olabilir, yeniden bakılmalı.</summary>
+        public class PlanChangedException : Exception { public PlanChangedException() : base("Oyun arkada kaldı: ekrana yeniden bakılmalı.") { } }
+
+        /// <summary>
+        /// Verilirse oyun arkadayken girdi/kare hata vermez: basılı tuşlar bırakılır, oyun öne gelene kadar tam o yerde beklenir.
+        /// Kullanıcıya mesaj buraya yazılır.
+        /// </summary>
+        public Action<string> PauseLog;
+        /// <summary>Kaç kez beklendi. Okunan ekrana göre plan yapan kod, planı uygularken değişip değişmediğine bakar (<see cref="WithPlan"/>).</summary>
+        public int Pauses { get; private set; }
+        /// <summary>Beklemede geçen toplam süre: süre ölçen kod bunu düşmeli.</summary>
+        public long PausedMs { get; private set; }
+        readonly System.Collections.Generic.List<Keys> held = new System.Collections.Generic.List<Keys>();
+        int plan = -1;
+
+        /// <summary>Girdiyi yalnızca plan yapıldığından beri hiç beklenmediyse gönderir; yoksa hiçbir şeye basmadan PlanChangedException.</summary>
+        public void WithPlan(int pauses, Action input)
+        {
+            plan = pauses;
+            try { input(); }
+            finally { plan = -1; }
+        }
+
+        void CheckPlan()
+        {
+            if (plan >= 0 && plan != Pauses) throw new PlanChangedException();
+            plan = -1; // girdi başladı: gerisi tamamlanır
+        }
+
+        void Pause()
+        {
+            var watch = Stopwatch.StartNew();
+            var keys = held.ToArray();
+            foreach (var k in keys) Release(k); // karakter arkada yürümeye devam etmesin
+            DevLog.Write("Oyun", "Oyun arkada: bekleniyor. Bırakılan tuşlar=[" + string.Join(",", keys) + "]");
+            PauseLog("Oyun arkada kaldı: öne gelince devam edilecek (vazgeçmek için Durdur).");
+            try { WaitForFront(); }
+            finally { Pauses++; PausedMs += watch.ElapsedMilliseconds; }
+            foreach (var k in keys) Key(k, 0x8);
+            PauseLog("Oyun öne geldi: devam ediliyor.");
+        }
+
         readonly CancellationToken cancel;
         public IntPtr Window { get; private set; }
 
@@ -34,6 +76,31 @@ namespace Nayt1
             uint id;
             GetWindowThreadProcessId(window, out id);
             using (var p = Process.GetProcessById((int)id)) return p.ProcessName;
+        }
+
+        /// <summary>
+        /// Açıkken kare de yalnızca oyun öndeyken alınır: kare ekrandan kopyalanır, oyun arkadaysa öndeki pencerenin görüntüsü okunurdu.
+        /// </summary>
+        public bool CaptureOnlyInFront;
+
+        public bool InFront { get { return GetForegroundWindow() == Window; } }
+
+        /// <summary>Oyun öne gelene (ve küçültülmüşse geri açılana) kadar bekler; Durdur ile kesilir.</summary>
+        public void WaitForFront()
+        {
+            while (true)
+            {
+                while (!InFront) Sleep(200);
+                Sleep(600); // pencere çizilsin; kısa süreli öne gelme sayılmasın
+                RECT r;
+                if (InFront && GetClientRect(Window, out r) && r.Right > 0 && r.Bottom > 0) return;
+            }
+        }
+
+        void EnsureCanCapture()
+        {
+            if (PauseLog != null) { while (!InFront) Pause(); return; }
+            if (CaptureOnlyInFront && !InFront) throw new InvalidOperationException("Oyun öndeki pencere değil; görüntü alınmadı.");
         }
 
         public static bool Focus(IntPtr window) { return SetForegroundWindow(window); }
@@ -61,7 +128,24 @@ namespace Nayt1
             return new Rectangle(origin, new Size(r.Right, r.Bottom));
         }
 
-        public Bitmap Capture()
+        public Bitmap Capture() { return CaptureInFront(CaptureAll); }
+
+        /// <summary>Kopyalama sırasında oyun arkaya düştüyse kare atılıp yeniden alınır (PauseLog verilmişse).</summary>
+        Bitmap CaptureInFront(Func<Bitmap> take)
+        {
+            while (true)
+            {
+                EnsureCanCapture();
+                Bitmap frame;
+                try { frame = take(); }
+                catch (InvalidOperationException) when (PauseLog != null && !InFront) { continue; } // küçültüldü
+                if (PauseLog == null) { EnsureCanCapture(); return frame; }
+                if (InFront) return frame;
+                frame.Dispose();
+            }
+        }
+
+        Bitmap CaptureAll()
         {
             var watch = Stopwatch.StartNew();
             var client = Client();
@@ -74,7 +158,9 @@ namespace Nayt1
         }
 
         /// <summary>Yalnızca istemci içindeki bölgeyi yakalar (tam kareden çok daha hızlı). Bölge istemciye göre; kırpılmış hâli döner.</summary>
-        public Bitmap Capture(Rectangle region)
+        public Bitmap Capture(Rectangle region) { return CaptureInFront(() => CaptureRegion(region)); }
+
+        Bitmap CaptureRegion(Rectangle region)
         {
             var client = Client();
             region.Intersect(new Rectangle(0, 0, client.Width, client.Height));
@@ -86,12 +172,24 @@ namespace Nayt1
 
         public void Wait(int ms)
         {
+            if (PauseLog == null || held.Count == 0) { Sleep(ms); return; }
+            // Tuş basılıyken (yürürken, dönerken) oyun arkaya düşerse tuş hemen bırakılmalı: kısa dilimlerle bak.
+            for (int left = ms; left > 0; left -= 50)
+            {
+                while (!InFront) Pause();
+                Sleep(Math.Min(50, left));
+            }
+        }
+
+        void Sleep(int ms)
+        {
             if (cancel.WaitHandle.WaitOne(ms)) cancel.ThrowIfCancellationRequested();
         }
 
         void EnsureCanSend()
         {
             cancel.ThrowIfCancellationRequested();
+            if (PauseLog != null) { while (!InFront) Pause(); return; }
             var front = GetForegroundWindow();
             if (front != Window)
             {
@@ -109,12 +207,44 @@ namespace Nayt1
 
         public void Hold(Keys key, int ms)
         {
-            EnsureCanSend();
-            ushort scan = (ushort)MapVirtualKey((uint)key, 0);
-            DevLog.Write("Oyun", "Tuş basılıyor: " + key + " tarama kodu=0x" + scan.ToString("X2") + " süre=" + ms + " ms");
-            Send(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = scan, dwFlags = 0x8 } } });
+            DevLog.Write("Oyun", "Tuş basılıyor: " + key + " süre=" + ms + " ms");
+            KeyDown(key);
             try { Wait(ms); }
-            finally { Send(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = scan, dwFlags = 0x8 | 0x2 } } }); }
+            finally { KeyUp(key); }
+        }
+
+        /// <summary>Tuşu basılı bırakır; çağıran <see cref="KeyUp"/>'ı finally içinde çağırmalı (yoksa karakter yürümeye devam eder).</summary>
+        public void KeyDown(Keys key) { EnsureCanSend(); CheckPlan(); Key(key, 0x8); held.Add(key); }
+
+        public void KeyUp(Keys key) { held.Remove(key); Release(key); }
+
+        /// <summary>
+        /// Oyun arkadayken tuşun bırakıldığını duymaz, karakter yürümeyi sürdürür (öne gelince bile). O durumda oyun ~0,1 sn öne
+        /// alınıp tuşa basılıp bırakılır, sonra kullanıcının penceresi geri verilir.
+        /// </summary>
+        void Release(Keys key)
+        {
+            Key(key, 0x8 | 0x2);
+            var other = GetForegroundWindow();
+            if (other == Window) return;
+            const int step = 40;
+            Focus(Window);
+            Thread.Sleep(step);
+            bool reached = InFront;
+            if (reached)
+            {
+                Key(key, 0x8);
+                Thread.Sleep(step);
+                Key(key, 0x8 | 0x2);
+                Thread.Sleep(step);
+                if (other != IntPtr.Zero) Focus(other);
+            }
+            DevLog.Write("Oyun", "Oyun arkadayken " + key + " bırakıldı: " + (reached ? "oyuna iletildi." : "oyuna İLETİLEMEDİ, karakter yürüyor olabilir."));
+        }
+
+        static void Key(Keys key, uint flags)
+        {
+            Send(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = (ushort)MapVirtualKey((uint)key, 0), dwFlags = flags } } });
         }
 
         /// <summary>Düğme/pencere tıklaması: yavaş ve güvenilir (üstünde bekler, bırakınca imleci oynatmaz).</summary>
@@ -136,6 +266,7 @@ namespace Nayt1
         {
             int hover = fast ? 40 : HoverMs, hold = holdOverride > 0 ? holdOverride : fast ? 50 : HoldMs, settle = fast ? 0 : SettleMs;
             DevLog.Write("Oyun", (down == 0x2 ? "Sol" : "Sağ") + " tık: istemci=" + p + " ekran=" + new Point(Client().X + p.X, Client().Y + p.Y));
+        again:
             Move(p);
             Wait(hover);
             // Kullanıcı fareyi oynattıysa (kayıtta tıklama anında imleç başka yere kaymıştı) tekrar hedefe götür.
@@ -150,7 +281,10 @@ namespace Nayt1
                 Move(p);
                 Wait(hover);
             }
+            int before = Pauses;
             EnsureCanSend();
+            if (before != Pauses) goto again; // beklerken imleci kullanıcı oynattı
+            CheckPlan();
             Mouse(down);
             try { Wait(hold); }
             finally { Mouse(up); }
@@ -160,34 +294,37 @@ namespace Nayt1
         public void Drag(Point from, Point to)
         {
             DevLog.Write("Oyun", "Sürükle: " + from + " -> " + to);
+            int startPlan = plan;
+            while (!DragOnce(from, to)) { EnsureCanSend(); plan = startPlan; }
+        }
+
+        /// <summary>Sürükleme sürerken oyun arkaya düşerse düğme hemen bırakılır ve false döner (PauseLog verilmişse).</summary>
+        bool DragOnce(Point from, Point to)
+        {
+            int before = Pauses;
             Move(from);
             Wait(60);
             EnsureCanSend();
+            if (before != Pauses) Move(from);
+            CheckPlan();
             Mouse(0x2);
             try
             {
                 Wait(100);
                 for (int i = 1; i <= 5; i++)
                 {
+                    if (PauseLog != null && !InFront) return false;
                     Move(new Point(from.X + (to.X - from.X) * i / 5, from.Y + (to.Y - from.Y) * i / 5));
                     Wait(20);
                 }
                 Wait(80);
+                return PauseLog == null || InFront;
             }
             finally { Mouse(0x4); }
         }
 
-        /// <summary>Sol tuşu noktada basılı tutar (oyunda basılı tutarak yürüme: karakter imlecin yönüne gider). Bırakmak için <see cref="MouseUp"/>.</summary>
-        public void MouseDown(Point p)
-        {
-            Move(p);
-            Wait(40);
-            EnsureCanSend();
-            Mouse(0x2);
-        }
-
-        /// <summary>Basılı tutulan sol tuşu bırakır (güvenli: basılı değilse zararsız).</summary>
-        public void MouseUp() { Mouse(0x4); }
+        /// <summary>Bu oyun penceresini öne alır.</summary>
+        public void Focus() { BringToFront(Window); }
 
         /// <summary>İmleci noktaya götürüp bekletir (ipucu kutusu için).</summary>
         public void Hover(Point p, int ms)

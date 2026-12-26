@@ -10,8 +10,7 @@ namespace Nayt1
     /// <summary>
     /// Envanterdeki "Weight 689.0/2435.0" yazısını okur: soldaki değer üstümüzdeki eşyaların ağırlığı, sağdaki kapasite.
     /// Yazı küçük (6x7 piksel rakamlar), koyu kutuda açık renk; arayüz ölçeklenmediği için sabit boyutlu şablonlarla okunur.
-    /// Rakam şablonları 1080p oyun karesinden alındı (1 ve 7 ve '.' dışındakiler gerçek kareden; 1/7 elle çizildi: okuma tutmazsa
-    /// debug_weight.png ve log'daki ham satırlar gönderilince düzeltilir). Emin olamazsa null döner (çöpe atma yapılmaz).
+    /// Rakamlar Digits şablonlarıyla tanınır. Emin olamazsa null döner (çöpe atma yapılmaz).
     /// </summary>
     public static class Weight
     {
@@ -21,20 +20,6 @@ namespace Nayt1
 
         /// <summary>Son okuma/başarısızlık ayrıntısı (log için).</summary>
         public static string LastTrace = "";
-
-        static readonly Dictionary<char, string[]> Glyphs = new Dictionary<char, string[]>
-        {
-            { '0', new[] { ".####.", ".#..##", "##...#", "##...#", "##...#", ".#..##", ".####." } },
-            { '1', new[] { "..##..", ".###..", "..##..", "..##..", "..##..", "..##..", ".####." } },
-            { '2', new[] { ".####.", "##..##", "....##", "...##.", "..##..", ".##...", "######" } },
-            { '3', new[] { ".####.", "#...##", "....##", "..###.", "....##", "#...##", "#####." } },
-            { '4', new[] { "...##.", "..###.", ".##.#.", "##..#.", "######", "....#.", "....#." } },
-            { '5', new[] { ".#####", ".#....", ".####.", "....##", ".....#", "##..##", "#####." } },
-            { '6', new[] { "..###.", ".##...", "##....", "######", "##...#", ".#...#", ".####." } },
-            { '7', new[] { ".#####", "....##", "...##.", "...#..", "..##..", "..#...", ".##..." } },
-            { '8', new[] { ".####.", "##..##", ".#..##", ".####.", "##...#", "##..##", ".####." } },
-            { '9', new[] { ".####.", "##..##", "##...#", ".#####", "....##", "....#.", ".###.." } },
-        };
 
         /// <summary>Envanter açıkken karedeki ağırlığı okur. Okunamazsa false.</summary>
         public static bool TryRead(Bitmap frame, Match inventory, out double current, out double capacity)
@@ -79,6 +64,7 @@ namespace Nayt1
         {
             int w = crop.Width;
             var px = Vision.Pixels(crop, new Rectangle(0, 0, w, Math.Min(Rows, crop.Height)));
+            var ink = Digits.Ink(crop, new Rectangle(0, 0, w, Math.Min(Rows, crop.Height)), true);
             bool[] column = new bool[w];
             for (int x = 0; x < w; x++)
                 for (int y = 0; y < Rows; y++)
@@ -99,28 +85,22 @@ namespace Nayt1
                 if (slash && width <= 5) { sb.Append('/'); continue; }
                 if (slash) sb.Append('/'); // '/' ile bir sonraki rakam birleşik (eğik çizgi sağdaki rakamla bitişik)
                 int digitLeft = slash ? Math.Max(start, end - 5) : start; // birleşikte rakam sağdaki 6 sütun
-                sb.Append(Classify(px, w, digitLeft));
+                sb.Append(Classify(ink, digitLeft));
             }
             return sb.ToString();
         }
 
-        /// <summary>digitLeft sütunundan başlayan 6x7 pencereyi şablonlarla karşılaştırır; en yakın rakam, çok farklıysa '?'.</summary>
-        static char Classify(byte[] px, int stride, int digitLeft)
+        /// <summary>digitLeft çevresindeki hücreyi rakam şablonlarıyla karşılaştırır; emin değilse '?'.</summary>
+        static char Classify(float[,] ink, int digitLeft)
         {
-            char best = '?'; int bestCost = int.MaxValue;
-            foreach (var g in Glyphs)
+            char best = '?'; double bestCost = double.MaxValue, bestMargin = 0;
+            for (int shift = -2; shift <= 1; shift++) // yuvanın ilk mürekkepli sütunu hücrenin 0-2. sütunudur
             {
-                int cost = 0;
-                for (int r = 0; r < 7; r++)
-                    for (int c = 0; c < 6; c++)
-                    {
-                        int x = digitLeft + c;
-                        bool ink = x < stride && Ink(px, stride, x, r + 2);
-                        if (ink != (g.Value[r][c] == '#')) cost++;
-                    }
-                if (cost < bestCost) { bestCost = cost; best = g.Key; }
+                double cost, margin;
+                int digit = Digits.Best(ink, digitLeft + shift, 2, false, out cost, out margin);
+                if (cost < bestCost) { bestCost = cost; bestMargin = margin; best = (char)('0' + digit); }
             }
-            return bestCost <= 9 ? best : '?';
+            return bestCost <= 9 && bestMargin >= 2 ? best : '?';
         }
     }
 }

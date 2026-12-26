@@ -15,6 +15,9 @@
     <TargetFrameworkProfile />
     <LangVersion>8.0</LangVersion>
   </PropertyGroup>
+  <PropertyGroup>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+  </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
     <PlatformTarget>AnyCPU</PlatformTarget>
     <DebugSymbols>true</DebugSymbols>
@@ -59,6 +62,12 @@
     <Compile Include="Form1.Designer.cs">
       <DependentUpon>Form1.cs</DependentUpon>
     </Compile>
+    <Compile Include="Form1.Layout.cs">
+      <DependentUpon>Form1.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Theme.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="Program.cs" />
     <Compile Include="Game.cs" />
     <Compile Include="Profile.cs" />
@@ -70,6 +79,13 @@
     </Compile>
     <Compile Include="DevLog.cs" />
     <Compile Include="Weight.cs" />
+    <Compile Include="Genie.cs" />
+    <Compile Include="Digits.cs" />
+    <Compile Include="Walker.cs" />
+    <Compile Include="Obstacles.cs" />
+    <Compile Include="Chat.cs" />
+    <Compile Include="Quantity.cs" />
+    <Compile Include="Town.cs" />
     <Compile Include="SkillPage.cs">
       <SubType>Component</SubType>
     </Compile>
@@ -78,6 +94,15 @@
     <Compile Include="Finder.cs" />
     <Compile Include="Hud.cs" />
     <Compile Include="DeathTask.cs" />
+    <EmbeddedResource Include="Templates\genie.png" />
+    <EmbeddedResource Include="Templates\target_burning.png" />
+    <EmbeddedResource Include="Templates\target_champion.png" />
+    <EmbeddedResource Include="Templates\quantity.png" />
+    <EmbeddedResource Include="Templates\quantity_lit.png" />
+    <EmbeddedResource Include="Templates\chat_input.png" />
+    <EmbeddedResource Include="Templates\genie_window.png" />
+    <EmbeddedResource Include="Templates\genie_attack.png" />
+    <EmbeddedResource Include="Templates\town.png" />
     <EmbeddedResource Include="Templates\death.png" />
     <EmbeddedResource Include="Templates\exp.png" />
     <EmbeddedResource Include="Templates\digits.png" />
@@ -90,9 +115,8 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="App.config" />
-    <None Include="app.ico">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
+    <EmbeddedResource Include="app.ico" />
+    <None Include="icon\ARGA_clan_logo_32x32.svg" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

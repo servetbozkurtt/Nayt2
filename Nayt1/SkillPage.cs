@@ -22,12 +22,15 @@ namespace Nayt1
         readonly Action save;
         readonly Action<string> log;
         readonly Func<IntPtr> findGame;
-        readonly CheckBox master = new CheckBox { Text = "Skill / pot kullanımını çalıştır", AutoSize = true, Location = new Point(10, 10) };
-        readonly Label status = new Label { AutoSize = true, Location = new Point(270, 12), Text = "Kapalı." };
+        readonly CheckBox master = new CheckBox { Text = "Skill / pot kullanımını çalıştır", AutoSize = true };
+        readonly Label status = new Label { AutoSize = true, ForeColor = Theme.Muted, Text = "Kapalı." };
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 300 };
         readonly List<Row> rows = new List<Row>();
         readonly DateTime[] lastPressed = new DateTime[Rows];
+        readonly TableLayoutPanel page;
         int busy;
+        /// <summary>Oyunda miktar kutusu açık olabilir: rakam tuşu basma (kısa süreli).</summary>
+        public static volatile bool Hold;
 
         class Row { public CheckBox On; public TextBox Name; public ComboBox Trigger, Page, Key; public NumericUpDown Percent, Cooldown; }
 
@@ -38,28 +41,24 @@ namespace Nayt1
             this.profile = profile; this.save = save; this.log = log; this.findGame = findGame;
             Defaults();
 
-            int[] x = { 10, 50, 170, 280, 340, 400, 470 };
-            string[] heads = { "Açık", "Ad", "Ne zaman basılsın", "Eşik %", "Sayfa (F)", "Tuş", "Bekleme (sn)" };
-            Controls.Add(master); Controls.Add(status);
-            var stopButton = new Button { Text = "Bu sekmeyi durdur", AutoSize = true, Location = new Point(500, 6) };
+            string[] heads = { "Açık", "Ad", "Ne zaman", "Eşik %", "Sayfa", "Tuş", "Bekleme (sn)" };
+            var stopButton = Theme.Style(new Button { Text = "Bu sekmeyi durdur" });
             stopButton.Click += (a, b) => stopTab();
-            Controls.Add(stopButton);
-            for (int c = 0; c < heads.Length; c++)
-                Controls.Add(new Label { Text = heads[c], AutoSize = true, Location = new Point(x[c], 42), Font = new Font(Font, FontStyle.Bold) });
+            var table = new TableLayoutPanel { AutoSize = true, ColumnCount = heads.Length, Margin = Padding.Empty };
+            foreach (var head in heads) table.Controls.Add(Theme.Caption(head));
 
             for (int i = 0; i < Rows; i++)
             {
                 var s = profile.Skills[i];
-                int y = 66 + i * 30;
                 var r = new Row
                 {
-                    On = new CheckBox { Checked = s.Enabled, AutoSize = true, Location = new Point(x[0] + 6, y + 3) },
-                    Name = new TextBox { Text = s.Name, Width = 112, Location = new Point(x[1], y) },
-                    Trigger = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100, Location = new Point(x[2], y) },
-                    Percent = new NumericUpDown { Minimum = 1, Maximum = 99, Width = 50, Location = new Point(x[3], y) },
-                    Page = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 55, Location = new Point(x[4], y) },
-                    Key = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 45, Location = new Point(x[5], y) },
-                    Cooldown = new NumericUpDown { Minimum = 1, Maximum = 3600, DecimalPlaces = 1, Width = 70, Location = new Point(x[6], y) }
+                    On = new CheckBox { Checked = s.Enabled, AutoSize = true },
+                    Name = new TextBox { Text = s.Name, Width = Theme.S(112) },
+                    Trigger = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = Theme.S(100) },
+                    Percent = new NumericUpDown { Minimum = 1, Maximum = 99, Width = Theme.S(50) },
+                    Page = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = Theme.S(55) },
+                    Key = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = Theme.S(45) },
+                    Cooldown = new NumericUpDown { Minimum = 1, Maximum = 3600, DecimalPlaces = 1, Width = Theme.S(70) }
                 };
                 r.Trigger.Items.AddRange(new object[] { ByTime, ByHp, ByMp });
                 r.Page.Items.AddRange(new object[] { "-", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8" });
@@ -75,16 +74,21 @@ namespace Nayt1
                 r.On.CheckedChanged += changed; r.Name.TextChanged += changed; r.Trigger.SelectedIndexChanged += changed; r.Percent.ValueChanged += changed;
                 r.Page.SelectedIndexChanged += changed; r.Key.SelectedIndexChanged += changed; r.Cooldown.ValueChanged += changed;
                 rows.Add(r);
-                Controls.AddRange(new Control[] { r.On, r.Name, r.Trigger, r.Percent, r.Page, r.Key, r.Cooldown });
+                foreach (var control in new Control[] { r.On, r.Name, r.Trigger, r.Percent, r.Page, r.Key, r.Cooldown })
+                {
+                    control.Anchor = AnchorStyles.Left;
+                    control.Margin = new Padding(0, Theme.S(3), Theme.S(12), Theme.S(3));
+                    table.Controls.Add(control);
+                }
             }
 
-            Controls.Add(new Label
-            {
-                AutoSize = true, MaximumSize = new Size(600, 0), Location = new Point(10, 66 + Rows * 30 + 8),
-                Text = "Ne zaman: 'Süre' = bekleme dolunca basar (Light Feet gibi). 'HP altında' / 'MP altında' = HP ya da MP yüzdesi eşiğin altına inince basar "
-                     + "(HP pot, MP pot, heal skili).\r\nBekleme: bastıktan sonra aynı tuşa tekrar basmadan önce beklenecek süre; potun/skillin yeniden kullanım süresini yazın.\r\n"
-                     + "Skill barı sayfası: skilli F tuşuyla başka sayfaya koyduysanız o sayfa, yoksa '-'. Yalnızca oyun öndeyken basılır."
-            });
+            page = Theme.Page(null,
+                Theme.Toolbar(stopButton, master, status),
+                Theme.Card("Tuşlar", table, Theme.Note("Süre: bekleme dolunca basar. HP/MP altında: yüzde eşiğin altına inince basar.\r\n"
+                    + "Bekleme: aynı tuşa yeniden basmadan önceki en az süre. Sayfa: skill başka F sayfasındaysa seçin, yoksa '-'.\r\nYalnızca oyun öndeyken basılır.")));
+            page.Dock = DockStyle.Top; // içerik sığmazsa sekme kayar
+            page.AutoSize = true;
+            Controls.Add(page);
 
             master.CheckedChanged += (a, b) =>
             {
@@ -95,6 +99,14 @@ namespace Nayt1
             };
             timer.Tick += Tick;
             timer.Start();
+        }
+
+        /// <summary>Tuş kartının altına kart ekler (Form1'in silah tamiri ayarı).</summary>
+        public void AddCard(Control card)
+        {
+            page.RowStyles.Insert(2, new RowStyle(SizeType.AutoSize));
+            page.Controls.Add(card);
+            page.Controls.SetChildIndex(card, 2);
         }
 
         /// <summary>Eksik satırları doldurur; yeni (boş) profilde pot/heal/hız önerileriyle başlar (hepsi kapalı).</summary>
@@ -130,7 +142,7 @@ namespace Nayt1
 
         void Tick(object sender, EventArgs e)
         {
-            if (!master.Checked || Interlocked.CompareExchange(ref busy, 1, 0) != 0) return;
+            if (!master.Checked || Hold || Interlocked.CompareExchange(ref busy, 1, 0) != 0) return;
             try
             {
                 var window = findGame();

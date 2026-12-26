@@ -17,13 +17,17 @@ namespace Nayt1
         public static readonly Point Chest = new Point(1575, 337);
         public static readonly Point CloseInventory = new Point(1885, 101);
         public static readonly Point CloseWarehouse = new Point(1896, 35);
-        /// <summary>Yığın taşırken çıkan "Please enter the quantity" kutusunun Confirm düğmesi (warehouse başlığına göre kayıtlı; kayıt 165111).</summary>
-        /// <summary>"Would you like to destroy this item?" penceresinin Confirm düğmesi (envanter başlığına göre; 1920x1200 kaydı: dialog envanterin üstüne biner).</summary>
-        public static readonly Point DestroyConfirm = new Point(1647, 397);
-        public static readonly Point QuantityConfirm = new Point(1484, 293);
+        /// <summary>Envanterdeki çöp kutusu yuvası (ekipman bölümünün sağ altı): eşya buraya bırakılınca "destroy" penceresi açılır.</summary>
+        public static readonly Point TrashSlot = new Point(1869, 376);
+        /// <summary>"Would you like to destroy this item?" penceresinin Confirm düğmesi (envanterin üstünde açılır).</summary>
+        public static readonly Point DestroyConfirm = new Point(1655, 399);
+        /// <summary>Envanterin sol kenarındaki ok: Magic Bag panelini açar/kapatır (◄ kapalı, ► açık).</summary>
+        public static readonly Point BagPanelArrow = new Point(1541, 270);
 
         public static Point[] InventorySlots { get { return Grid(1576, 441, 49.1, 49.2, 7, 4); } }
         public static Point[] WarehouseInventorySlots { get { return Grid(1560, 380, 50, 50.2, 7, 4); } }
+        /// <summary>VIP deposunun kendi yuvaları (soldaki 6x8 ızgara, tek sayfa).</summary>
+        public static Point[] WarehouseSlots { get { return Grid(1212, 80, 51, 51, 6, 8); } }
         public static Point[] MagicBags { get { return new[] { new Point(1373, 328), new Point(1431, 328), new Point(1490, 328) }; } }
         public static Point[] MagicBagTabs { get { return new[] { new Point(1377, 377), new Point(1430, 379), new Point(1483, 379) }; } }
         public static Point[] MagicBagSlots { get { return Grid(1380, 421, 48.5, 50.7, 3, 4); } }
